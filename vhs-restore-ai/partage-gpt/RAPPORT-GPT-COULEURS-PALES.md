@@ -2,7 +2,8 @@
 
 Branche `gpt/couleurs-pales`, à partir de `c9730ea` (`origin/ccr-5856e8d6-8xt8uh`).
 
-Tête : `61dc4612f91477eb7fadf0d46e9a8020a2d7af39`
+Tête des changements de code : `61dc4612f91477eb7fadf0d46e9a8020a2d7af39`.
+Le rapport lui-même est `403792885d7f792f5bc0e4a70c696d5706ed4f2c`. Le commit qui suit ne fait qu'inscrire ces deux hash dans ce fichier : c'est la tête de la branche.
 
 Quand la cassette a pâli, l'analyse propose d'elle-même des couleurs ravivées, comme elle le fait déjà pour la dominante. Le conseil s'ajoute aux clics « Plus vives » et « Plus pâles ». Il ne les remplace pas. La case « Corriger aussi ces défauts, avec prudence » décochée : aucun effet.
 
@@ -17,6 +18,7 @@ Quand la cassette a pâli, l'analyse propose d'elle-même des couleurs ravivées
 | `e8218c56fff0a663251235af28285dbe1cb1a67e` | Couleurs pâlies : le dire dans les conseils et le résumé [skip ci] |
 | `3b44e3285f7e416c43490aa7ae470e89d9a8e09b` | Couleurs pâlies : seuils nommés et commentés en tête de fichier [skip ci] |
 | `61dc4612f91477eb7fadf0d46e9a8020a2d7af39` | Couleurs pâlies : la même saturation à l'écran et dans le film [skip ci] |
+| `403792885d7f792f5bc0e4a70c696d5706ed4f2c` | Rapport : couleurs pâlies proposées par l'analyse [skip ci] |
 
 Le commit sur la saturation à l'écran est le dernier : il a été poussé juste après celui des seuils. Rien n'est fusionné. Aucune pull request.
 
