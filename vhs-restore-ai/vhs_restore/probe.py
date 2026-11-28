@@ -61,6 +61,11 @@ class MediaInfo:
     repeated_frames: float | None = None   # part d'images quasi identiques à la précédente
     saturation: float | None = None        # saturation moyenne (signalstats, 0 = gris)
     saturation_high: float | None = None   # saturation des pixels les plus colorés (SATHIGH)
+    # Film de plus d'une minute : SATAVG et SATHIGH de chacun des 24 moments déjà lus
+    # (même lecture que la dominante). Vide pour une minute ou moins : on garde alors
+    # la mesure d'un seul moment (saturation / saturation_high).
+    saturation_moments: tuple[float, ...] = ()
+    sathigh_moments: tuple[float, ...] = ()
     level_low: float | None = None         # médiane de YLOW (percentile bas de la luminance)
     level_high: float | None = None        # médiane de YHIGH (percentile haut)
     cast_rgb: tuple[float, float, float] | None = None   # R, G, B d'un gris du film (dominante)
@@ -285,15 +290,25 @@ def _images_reduites(ffmpeg: str, path: Path, start: float, images: int) -> byte
     return m[0] if m else None
 
 
+def _mediane_signal(texte: str, cle: str) -> float | None:
+    """Médiane d'une mesure signalstats imprimée pendant la lecture d'un moment."""
+    vals = sorted(float(x) for x in re.findall(rf"signalstats\.{cle}=([\d.]+)", texte))
+    if not vals:
+        return None
+    return vals[len(vals) // 2]
+
+
 def _lire_moment(ffmpeg: str, path: Path, start: float,
-                 images: int = 1) -> tuple[bytes, float | None, float | None] | None:
-    """Une lecture courte : l'image réduite (pour la couleur) et les niveaux YLOW / YHIGH de
-    l'image entière (pour la lumière, mêmes mesures que l'analyse d'un moment)."""
+                 images: int = 1) -> tuple[bytes, float | None, float | None, float | None, float | None] | None:
+    """Une lecture courte : l'image réduite (pour la couleur), les niveaux YLOW / YHIGH et
+    la saturation SATAVG / SATHIGH de l'image entière (mêmes mesures que l'analyse d'un moment)."""
     try:
         r = capture([ffmpeg, "-hide_banner", "-nostdin",
                      "-ss", f"{max(0.0, start):.3f}", *ff_input(path), "-map", "0:v:0", "-vf",
                      "signalstats,metadata=print:key=lavfi.signalstats.YLOW,"
                      "metadata=print:key=lavfi.signalstats.YHIGH,"
+                     "metadata=print:key=lavfi.signalstats.SATAVG,"
+                     "metadata=print:key=lavfi.signalstats.SATHIGH,"
                      f"scale={COULEUR_L}:{COULEUR_H},format=rgb24",
                      "-frames:v", str(images), "-an", "-f", "rawvideo", "-"],
                     capture_output=True, timeout=60, stdin=subprocess.DEVNULL,
@@ -305,11 +320,25 @@ def _lire_moment(ffmpeg: str, path: Path, start: float,
     texte = r.stderr.decode("utf-8", "replace") if isinstance(r.stderr, bytes) else str(r.stderr or "")
     bas = re.findall(r"signalstats\.YLOW=([\d.]+)", texte)
     haut = re.findall(r"signalstats\.YHIGH=([\d.]+)", texte)
-    return r.stdout, (float(bas[0]) if bas else None), (float(haut[0]) if haut else None)
+    return (r.stdout, (float(bas[0]) if bas else None), (float(haut[0]) if haut else None),
+            _mediane_signal(texte, "SATAVG"), _mediane_signal(texte, "SATHIGH"))
 
 
-def lire_moments(ffmpeg: str, path: Path, duree: float) -> list[tuple[bytes, float | None, float | None]]:
-    """24 moments répartis de 3 % à 97 % du film (plus d'une minute) ; [] sinon."""
+def saturations_des_moments(moments: list) -> tuple[tuple[float, ...], tuple[float, ...]]:
+    """(SATAVG, SATHIGH) de chaque moment où les deux mesures ont été lues."""
+    moy, haut = [], []
+    for m in moments:
+        if len(m) >= 5 and m[3] is not None and m[4] is not None:
+            moy.append(float(m[3]))
+            haut.append(float(m[4]))
+    return tuple(moy), tuple(haut)
+
+
+def lire_moments(ffmpeg: str, path: Path, duree: float) -> list:
+    """24 moments répartis de 3 % à 97 % du film (plus d'une minute) ; [] sinon.
+
+    Chaque moment : image réduite, YLOW, YHIGH, SATAVG, SATHIGH. Pas de lecture en plus :
+    la saturation est imprimée pendant la lecture déjà faite pour la dominante."""
     if duree <= 60:
         return []
     out = []
@@ -602,6 +631,7 @@ def analyze(path: str | Path, tools: Toolset, idet_frames: int = IDET_FRAMES) ->
             sig["repeated_fields"], sig["repeated_frames"], sig["saturation"], sig["saturation_high"]
         info.level_low, info.level_high = sig.get("level_low"), sig.get("level_high")
         moments = lire_moments(tools.ffmpeg.path, p, info.duration)
+        info.saturation_moments, info.sathigh_moments = saturations_des_moments(moments)
         info.cast_rgb, info.couleur_variable = couleur_du_film(tools.ffmpeg.path, p, info.duration, start,
                                                                moments)
         niveaux = niveaux_des_moments(moments)
