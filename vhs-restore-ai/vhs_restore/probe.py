@@ -29,6 +29,29 @@ FILM_RATES = (Fraction(12), Fraction(16), Fraction(18), Fraction(20), Fraction(2
 SOURCE_LABELS = {"video": "Vidéo analogique", "film": "Pellicule cinéma",
                  "transfer": "Pellicule transférée sur vidéo"}
 
+# Cassette pâlie. À régler ici, sur les vraies cassettes : ce sont les seuls seuils.
+# Indice : SATHIGH (signalstats, 90e centile de la saturation, 0 = gris), médiane des
+# 24 moments si le film dure plus d'une minute. Une minute ou moins : le seul moment
+# déjà mesuré (saturation_high), et au plus CRANS_COULEURS_COURT cran.
+#
+# Mesuré sur les scènes réalistes (pièce, jardin, neige, ciel gris, grain de VHS) :
+#   pièce non délavée ............... 25     cible : la plus terne des scènes saines
+#   jardin non délavé ............... 40
+#   neige avec une veste rouge ...... 51     scène pâle, pull vif : rien
+#   ciel gris avec un manteau ....... 34
+#   pièce × 0,70 .................... 17     → 1 cran (× 1,12, vers 25)
+#   pièce × 0,55 .................... 13     → 2 crans (× 1,24)
+#   jardin × 0,55 ................... 23     → rien : au niveau d'une pièce saine
+#   jardin × 0,70 ................... 29     → rien
+#   noir et blanc ................... 0
+# On ne pousse pas une pièce saine vers le jardin. Un cran = +12 % (pipeline.PAS_COULEURS).
+# Avec les clics « Plus vives », le total ne dépasse pas +3 crans.
+SEUIL_MOMENT_PALE = 22          # en dessous, le moment est pâle ; la majorité des moments doit l'être
+SATHIGH_UN_CRAN = 16            # de ce seuil jusqu'à SEUIL_MOMENT_PALE : un cran
+SATHIGH_NOIR_ET_BLANC = 8       # en dessous : noir et blanc (comme MediaInfo.black_and_white), rien
+CRANS_COULEURS_MAX = 2          # crans proposés au plus
+CRANS_COULEURS_COURT = 1        # film d'une minute ou moins, seulement s'il est nettement pâle
+
 
 @dataclass
 class MediaInfo:
@@ -322,18 +345,6 @@ def _lire_moment(ffmpeg: str, path: Path, start: float,
     haut = re.findall(r"signalstats\.YHIGH=([\d.]+)", texte)
     return (r.stdout, (float(bas[0]) if bas else None), (float(haut[0]) if haut else None),
             _mediane_signal(texte, "SATAVG"), _mediane_signal(texte, "SATHIGH"))
-
-
-# Un moment est pâle quand les pixels les plus colorés (SATHIGH, 90e centile)
-# restent sous une pièce de caméscope non délavée (mesurée à 25). La neige ou un
-# ciel gris avec une veste rouge restent au-dessus : ce n'est pas la cassette qui a pâli.
-SEUIL_MOMENT_PALE = 22
-# En dessous : un cran (pièce × 0,70 ≈ 17). En dessous encore : deux crans (pièce × 0,55 ≈ 13).
-# Sous 8 : noir et blanc (même seuil que MediaInfo.black_and_white), rien à raviver.
-SATHIGH_UN_CRAN = 16
-SATHIGH_NOIR_ET_BLANC = 8
-CRANS_COULEURS_MAX = 2       # jamais plus de deux crans proposés
-CRANS_COULEURS_COURT = 1     # film d'une minute ou moins : un cran au plus
 
 
 def majorite_palie(sathighs) -> bool:
