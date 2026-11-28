@@ -77,6 +77,28 @@ def test_neige_ciel_et_moitie_ne_sont_pas_une_cassette_palie(tools, tmp_path):
     assert _mediane(delave.sathigh_moments) <= 16, delave.sathigh_moments
 
 
+def test_le_conseil_s_ajoute_aux_clics_sans_les_remplacer():
+    """Un conseil ``{"couleurs": 2}`` effacerait les clics « Plus vives ». Le cran auto est à part,
+    et le total ne dépasse pas +3."""
+    import dataclasses
+
+    from vhs_restore import pipeline
+    from vhs_restore.advice import Advice, apply
+    from vhs_restore.profiles import profile_for
+
+    base = pipeline.Settings(profile_for("fidele", "video"), couleurs=2)
+    s = apply(base, [Advice("couleurs",
+                            "Les couleurs de la cassette ont pâli : elles seront ravivées.",
+                            {"couleurs_auto": 2})])
+    assert s.couleurs == 2 and s.couleurs_auto == 2          # les deux clics sont toujours là
+    assert pipeline.crans_couleurs(s) == 3
+    _, sat, _ = pipeline.reglages_image(s)
+    assert abs(sat - (1 + pipeline.PAS_COULEURS * 3)) < 1e-9
+    assert pipeline.crans_couleurs(dataclasses.replace(s, couleurs=3, couleurs_auto=2)) == 3
+    assert pipeline.crans_couleurs(dataclasses.replace(s, couleurs=-2, couleurs_auto=2)) == 0
+    assert pipeline.crans_couleurs(base) == 2                # sans conseil : seulement les clics
+
+
 def test_film_d_une_minute_ou_moins_garde_le_seul_moment(tools, tmp_path):
     """Pas de moments à répartir : la mesure actuelle d'un seul moment, rien de plus."""
     info = analyze(_film(tmp_path / "court.mkv", [(PIECE, 30)]), tools)

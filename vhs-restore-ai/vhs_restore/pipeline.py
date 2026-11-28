@@ -129,6 +129,8 @@ class Settings:
     lumiere: int = 0
     contraste: int = 0
     couleurs: int = 0
+    # Conseil d'analyse, en crans. S'ajoute à ``couleurs`` (les clics), ne les remplace jamais.
+    couleurs_auto: int = 0
     teinte: int = 0
     crf: int = 18
     preset: str = "medium"
@@ -472,10 +474,22 @@ def cran(v) -> int:
     return max(-CRANS, min(CRANS, int(v or 0)))
 
 
+def crans_couleurs(s: Settings) -> int:
+    """Clics « Plus vives » / « Plus pâles » plus le conseil, plafonnés à ±3 crans.
+
+    Le conseil est dans ``couleurs_auto``. L'ajouter dans ``couleurs`` effacerait les clics
+    au moment du ``dataclasses.replace`` de advice.apply."""
+    return cran(cran(s.couleurs) + int(getattr(s, "couleurs_auto", 0) or 0))
+
+
 def reglages_image(s: Settings) -> tuple[float, float, float]:
-    """(contraste, saturation, gamma) : le profil, puis les réglages de l'utilisateur (−3 à +3)."""
+    """(contraste, saturation, gamma) : le profil, puis les réglages de l'utilisateur (−3 à +3).
+
+    La saturation compte les clics et le conseil ensemble. Un cran = +12 % (PAS_COULEURS).
+    Plafond total : +3 crans."""
     p = s.profile
-    return (p.contrast * (1 + PAS_CONTRASTE * cran(s.contraste)), p.saturation * (1 + PAS_COULEURS * cran(s.couleurs)),
+    return (p.contrast * (1 + PAS_CONTRASTE * cran(s.contraste)),
+            p.saturation * (1 + PAS_COULEURS * crans_couleurs(s)),
             1 + PAS_LUMIERE * cran(s.lumiere))
 
 
