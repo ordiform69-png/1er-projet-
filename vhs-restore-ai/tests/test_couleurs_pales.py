@@ -3,13 +3,18 @@
 Scènes réalistes de test_couleur_film (pièce, jardin, grain et mollesse de VHS).
 Jamais une mire seule pour juger la couleur.
 """
+import dataclasses
+import subprocess
 import sys
+from fractions import Fraction
 from pathlib import Path
 
-from vhs_restore.probe import MediaInfo, analyze, cassette_palie, majorite_palie, saturations_des_moments
+from conftest import ff
+from vhs_restore.probe import (MediaInfo, analyze, cassette_palie, crans_couleurs_palies,
+                               majorite_palie, saturations_des_moments)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from test_couleur_film import PIECE, _film, _scene  # noqa: E402
+from test_couleur_film import JARDIN, PIECE, _film, _scene  # noqa: E402
 
 # Neige et ciel gris, avec un vêtement coloré assez grand pour le 90e centile.
 NEIGE = _scene("0xb8bcc2", [
@@ -97,6 +102,93 @@ def test_le_conseil_s_ajoute_aux_clics_sans_les_remplacer():
     assert pipeline.crans_couleurs(dataclasses.replace(s, couleurs=3, couleurs_auto=2)) == 3
     assert pipeline.crans_couleurs(dataclasses.replace(s, couleurs=-2, couleurs_auto=2)) == 0
     assert pipeline.crans_couleurs(base) == 2                # sans conseil : seulement les clics
+
+
+def _teinte(rgb):
+    r, g, b = (c / 255 for c in rgb)
+    mx, mn = max(r, g, b), min(r, g, b)
+    d = mx - mn
+    if d < 1e-6:
+        return 0.0
+    if mx == r:
+        return 60 * (((g - b) / d) % 6)
+    if mx == g:
+        return 60 * (((b - r) / d) + 2)
+    return 60 * (((r - g) / d) + 4)
+
+
+def _rgb_moyen(ffmpeg, path):
+    r = subprocess.run([ffmpeg, "-hide_banner", "-loglevel", "error", "-i", str(path),
+                        "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
+                       capture_output=True)
+    data = r.stdout
+    n = len(data) // 3
+    assert n > 0, r.stderr[-200:]
+    return (sum(data[0::3]) / n, sum(data[1::3]) / n, sum(data[2::3]) / n)
+
+
+def test_au_plus_deux_crans_rien_en_noir_et_blanc_ni_en_photo():
+    from vhs_restore import pipeline
+    from vhs_restore.profiles import profile_for
+
+    assert crans_couleurs_palies(MediaInfo(Path("photo.jpg"), container="image",
+                                           saturation_high=10, sathigh_moments=(10.0,) * 24)) == 0
+    assert crans_couleurs_palies(MediaInfo(Path("nb.mkv"), saturation_high=2,
+                                           sathigh_moments=(2.0,) * 24)) == 0
+    # nettement pâle, une minute ou moins : un cran, pas deux
+    assert crans_couleurs_palies(MediaInfo(Path("court.mkv"), duration=30, saturation_high=13)) == 1
+    # un peu pâle sur un seul moment : trop incertain, rien
+    assert crans_couleurs_palies(MediaInfo(Path("court.mkv"), duration=30, saturation_high=17)) == 0
+    info = MediaInfo(Path("delave.mkv"), saturation_high=13, sathigh_moments=(13.0,) * 24)
+    assert crans_couleurs_palies(info) == 2
+    s = pipeline.Settings(profile_for("fidele", "video"), couleurs=2,
+                          couleurs_auto=crans_couleurs_palies(info))
+    assert s.couleurs == 2 and pipeline.crans_couleurs(s) == 3
+
+
+def test_crans_des_scenes_realistes(tools, tmp_path):
+    """Pièce ×0,55 → +2, pièce ×0,70 → +1. Le jardin délavé reste au niveau d'une pièce saine :
+    rien. Neige, ciel gris, moitié délavée, noir et blanc : rien."""
+    cas = {
+        "piece": ([(PIECE, 90)], 0),
+        "jardin": ([(JARDIN, 90)], 0),
+        "piece055": ([(PIECE + ",eq=saturation=0.55", 90)], 2),
+        "piece070": ([(PIECE + ",eq=saturation=0.70", 90)], 1),
+        "jardin055": ([(JARDIN + ",eq=saturation=0.55", 90)], 0),
+        "jardin070": ([(JARDIN + ",eq=saturation=0.70", 90)], 0),
+        "neige": ([(NEIGE, 90)], 0),
+        "ciel": ([(CIEL, 90)], 0),
+        "moitie": ([(PIECE + ",eq=saturation=0.55", 45), (PIECE, 45)], 0),
+        "nb": ([(PIECE + ",hue=s=0", 90)], 0),
+        "court055": ([(PIECE + ",eq=saturation=0.55", 20)], 1),
+        "court070": ([(PIECE + ",eq=saturation=0.70", 20)], 0),
+    }
+    for nom, (parties, crans) in cas.items():
+        info = analyze(_film(tmp_path / f"{nom}.mkv", parties), tools)
+        haut = info.sathigh_moments or (info.saturation_high,)
+        assert crans_couleurs_palies(info) == crans, (nom, _mediane(haut), info.saturation_high)
+
+
+def test_aplat_peau_ne_vire_pas_a_l_orange(tools, tmp_path):
+    """Aplat 0xd2a082, avant et après deux crans. La teinte reste celle de la peau."""
+    from vhs_restore import pipeline
+    from vhs_restore.profiles import profile_for
+
+    src = tmp_path / "peau.mkv"
+    ff("-f", "lavfi", "-i", "color=c=0xd2a082:size=320x240:rate=25", "-t", "1",
+       "-c:v", "ffv1", str(src))
+    info = MediaInfo(src, width=320, height=240, fps=Fraction(25), duration=1,
+                     dar=Fraction(4, 3), sar=Fraction(1), pix_fmt="yuv420p", scan="progressive")
+    profil = dataclasses.replace(profile_for("fidele", "video"), denoise=None, despeckle=False,
+                                 contrast=1.0, saturation=1.0, sharpen=0.0)
+    avant_s = pipeline.Settings(profil, source="video", scan="progressive", restore_audio=False)
+    apres_s = dataclasses.replace(avant_s, couleurs_auto=2)
+    avant, apres = tmp_path / "avant.png", tmp_path / "apres.png"
+    for reg, dest in ((avant_s, avant), (apres_s, apres)):
+        ff("-i", str(src), "-vf", pipeline.filter_chain(info, reg), "-frames:v", "1",
+           "-update", "1", str(dest))
+    t0, t1 = _teinte(_rgb_moyen(tools.ffmpeg.path, avant)), _teinte(_rgb_moyen(tools.ffmpeg.path, apres))
+    assert abs(t1 - t0) < 5, (t0, t1)
 
 
 def test_film_d_une_minute_ou_moins_garde_le_seul_moment(tools, tmp_path):

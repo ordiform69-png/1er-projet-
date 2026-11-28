@@ -328,6 +328,12 @@ def _lire_moment(ffmpeg: str, path: Path, start: float,
 # restent sous une pièce de caméscope non délavée (mesurée à 25). La neige ou un
 # ciel gris avec une veste rouge restent au-dessus : ce n'est pas la cassette qui a pâli.
 SEUIL_MOMENT_PALE = 22
+# En dessous : un cran (pièce × 0,70 ≈ 17). En dessous encore : deux crans (pièce × 0,55 ≈ 13).
+# Sous 8 : noir et blanc (même seuil que MediaInfo.black_and_white), rien à raviver.
+SATHIGH_UN_CRAN = 16
+SATHIGH_NOIR_ET_BLANC = 8
+CRANS_COULEURS_MAX = 2       # jamais plus de deux crans proposés
+CRANS_COULEURS_COURT = 1     # film d'une minute ou moins : un cran au plus
 
 
 def majorite_palie(sathighs) -> bool:
@@ -337,6 +343,40 @@ def majorite_palie(sathighs) -> bool:
         return False
     pales = sum(float(v) < SEUIL_MOMENT_PALE for v in sathighs)
     return pales * 2 > len(sathighs)
+
+
+def crans_pour_sathigh(sathigh: float) -> int:
+    """0, 1 ou 2 crans pour ramener ce SATHIGH vers une pièce non délavée (environ 25)."""
+    if sathigh < SATHIGH_NOIR_ET_BLANC or sathigh >= SEUIL_MOMENT_PALE:
+        return 0
+    if sathigh >= SATHIGH_UN_CRAN:
+        return 1
+    return CRANS_COULEURS_MAX
+
+
+def _mediane(vals) -> float:
+    v = sorted(float(x) for x in vals)
+    k = len(v) // 2
+    return v[k] if len(v) % 2 else (v[k - 1] + v[k]) / 2
+
+
+def crans_couleurs_palies(info: MediaInfo) -> int:
+    """Crans proposés pour raviver une cassette pâlie. 0, 1 ou 2.
+
+    Rien pour une photo, un noir et blanc, ou si la majorité des moments n'est pas pâle.
+    Film d'une minute ou moins : la mesure d'un seul moment, et seulement s'il est
+    nettement pâle (la bande des deux crans) — un cran, pas deux."""
+    if info.container == "image" or info.black_and_white:
+        return 0
+    if info.sathigh_moments:
+        if not majorite_palie(info.sathigh_moments):
+            return 0
+        return crans_pour_sathigh(_mediane(info.sathigh_moments))
+    if info.saturation_high is None:
+        return 0
+    if crans_pour_sathigh(info.saturation_high) < CRANS_COULEURS_MAX:
+        return 0
+    return CRANS_COULEURS_COURT
 
 
 def cassette_palie(info: MediaInfo) -> bool:
