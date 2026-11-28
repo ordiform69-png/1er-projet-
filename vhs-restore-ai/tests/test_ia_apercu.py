@@ -1,5 +1,6 @@
 """Vérifications des traitements IA réellement effectués."""
 
+import dataclasses
 import pytest
 
 from test_calage_apercu_export import _ecarts, reperes
@@ -179,11 +180,19 @@ def test_ia_garde_chaque_image_des_paquets(outils_ia, tmp_path, monkeypatch):
         return agrandir(moteur, entree, sortie, **kwargs)
 
     monkeypatch.setattr(pipeline.RealEsrganUpscaler, "upscale_dir", compter)
+    info = analyze(src, outils_ia)
     s = pipeline.Settings(PROFILES["equilibre"], resolution="96", use_ai=True)
-    film = pipeline.export(analyze(src, outils_ia), s, tmp_path / "film.mp4", outils_ia)
+    film = pipeline.export(info, s, tmp_path / "film.mp4", outils_ia)
     assert reference == list(range(131))
     assert tailles == [60, 60, 11]
-    assert numeros(film) == reference
+    # Référence : l'export normal, image par image. FFmpeg 6.1 y ajoute une première image en
+    # double pour combler 0 → 0,04 s (la source décodée commence à 0,04 s), FFmpeg 7.1 non :
+    # le chemin de l'IA doit faire exactement pareil, quelle que soit la version.
+    normal = pipeline.export(info, dataclasses.replace(s, use_ai=False), tmp_path / "normal.mp4", outils_ia)
+    avec_ia = numeros(film)
+    assert avec_ia == numeros(normal)
+    sans_doublons = [n for i, n in enumerate(avec_ia) if i == 0 or n != avec_ia[i - 1]]
+    assert sans_doublons == reference                    # aucune image perdue ni décalée
 
 
 @pytest.fixture(scope="module", params=["avi", "mkv"])
@@ -224,8 +233,9 @@ def test_calage_ia_comme_export_normal(court_a_reperes, derive, retard, outils_i
             assert all(abs(valeur - film_normal[t]) <= 5 for t, valeur in apres.items()), (apres, film_normal)
 
 
+@pytest.mark.parametrize("profil", ["maximum", "equilibre"])
 @pytest.mark.parametrize("ia", [False, True])
-def test_volume_maximum_semblable_apres_chauffe(ia, outils_ia, tmp_path):
+def test_volume_maximum_semblable_apres_chauffe(ia, profil, outils_ia, tmp_path):
     """Les différences de gain au début et à la fin du passage doivent rester sous 1 dB."""
     import math
     import subprocess
@@ -242,7 +252,9 @@ def test_volume_maximum_semblable_apres_chauffe(ia, outils_ia, tmp_path):
        "-filter_complex", "[1:a][2:a]amix=inputs=2[a]", "-map", "0:v", "-map", "[a]",
        "-t", "16", "-c:v", "ffv1", "-c:a", "pcm_s16le", str(src))
     info = analyze(src, tools)
-    s = pipeline.Settings(PROFILES["maximum"], resolution="96", use_ai=ia)
+    # « equilibre » (le profil conseillé) a aussi le gain dynamique : sans contexte, l'aperçu
+    # sortait environ 10 dB plus faible que le film (mesuré par Claude).
+    s = pipeline.Settings(PROFILES[profil], resolution="96", use_ai=ia)
     apercu = pipeline.make_preview(info, s, tools, tmp_path / "aperçu", 4, 6)
     film = pipeline.export(info, s, tmp_path / "film.mp4", tools)
 

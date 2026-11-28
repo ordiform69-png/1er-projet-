@@ -1288,3 +1288,24 @@ Fait par les agents de Grok, vérifié et mesuré par Claude avant fusion.
   ms/min, film très court) se voit désormais dans ce résumé.
 - Tests : `tests/test_calage_apercu_export.py` (échoue avec l'ancien code : 61 ms d'écart à
   40 s), `tests/test_calage_son.py`, phrases dans `tests/test_assistant.py`.
+
+## IA et DeepFilterNet dans l'avant / après : fusion d'Astra n°3 et n°4 — 28 novembre 2026
+
+- Fusion de `gpt/ia-apercu` (« fusionner » de l'utilisateur). Vérifié par Claude avant :
+  code relu, 16 puis 529 tests (suite complète, deux moitiés), mesures refaites avec un
+  Real-ESRGAN factice (FFmpeg ×4).
+- Apports d'Astra : DeepFilterNet appelé sans `-D` (en 0.5.6, `-D` avançait la voix de 30 ms ;
+  mesure d'Astra, non refaite par Claude : téléchargement refusé dans son environnement) ;
+  export IA sans image en trop (extraction `-fps_mode passthrough`, l'avance de départ n'est plus
+  comptée deux fois ; mesuré : export IA = export normal à chaque repère, avec et sans dérive) ;
+  aperçu IA qui ne plante plus avec un son retardé ; « APRÈS (sans IA) » quand l'aperçu a été fait
+  sans l'IA ; alerte quand DeepFilterNet est présent mais refusé ou en échec (rien s'il n'est pas
+  installé) ; le son de l'aperçu lu avec 8 s de contexte avant et après l'extrait.
+- Ajouts de Claude à la fusion : le contexte sonore de l'aperçu vaut aussi pour le gain
+  dynamique (dynaudnorm), donc pour « Bien nettoyé, naturel », le profil conseillé : avant,
+  voix de l'aperçu environ 10 dB plus faible que dans le film (−10,5 / −2,4 / −8,9 dB à 0,5, 2 et
+  5 s), après, 0,05 dB au plus pour les trois profils. Le test des images de l'IA compare
+  maintenant l'export IA à l'export normal, image par image : FFmpeg 6.1 ajoute aux deux une
+  première image en double (la source décodée commence à 0,04 s), FFmpeg 7.1 non.
+- Tests : `tests/test_ia_apercu.py` (volume paramétré sur « maximum » et « equilibre » ; le cas
+  « equilibre » échoue avec le code d'avant).

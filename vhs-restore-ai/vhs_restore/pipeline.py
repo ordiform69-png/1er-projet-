@@ -2048,7 +2048,12 @@ def make_preview(info: MediaInfo, s: Settings, tools: Toolset, workdir: Path, st
             effacer(old)          # encore ouvert dans le lecteur (« Écouter ») : il reste, sans gêner
     sp = dataclasses.replace(s, preset="veryfast")
     chauffe_son = 0.0
-    besoin_contexte = (s.restore_audio and s.profile.deepfilter) or abs(s.audio_drift_ms_per_min) >= 1
+    # Filtres du son qui dépendent de ce qui précède et suit : DeepFilterNet, et le gain dynamique
+    # (dynaudnorm, profils « Bien nettoyé » et « Nettoyage au plus fort »). Sans contexte, la voix
+    # de l'aperçu « Bien nettoyé » sortait environ 10 dB plus faible que dans le film (mesuré).
+    gain_dynamique = s.profile.loudnorm and _has(frozenset(tools.audio_filters), "dynaudnorm")
+    besoin_contexte = ((s.restore_audio and (s.profile.deepfilter or gain_dynamique))
+                       or abs(s.audio_drift_ms_per_min) >= 1)
     if (besoin_contexte and info.has_audio and not info.audio_silent
             and not (s.dust or _tape_job(s) or retime(info, s))):
         chauffe_son = reprise.CHAUFFE
