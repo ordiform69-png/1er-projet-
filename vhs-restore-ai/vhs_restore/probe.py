@@ -324,6 +324,32 @@ def _lire_moment(ffmpeg: str, path: Path, start: float,
             _mediane_signal(texte, "SATAVG"), _mediane_signal(texte, "SATHIGH"))
 
 
+# Un moment est pâle quand les pixels les plus colorés (SATHIGH, 90e centile)
+# restent sous une pièce de caméscope non délavée (mesurée à 25). La neige ou un
+# ciel gris avec une veste rouge restent au-dessus : ce n'est pas la cassette qui a pâli.
+SEUIL_MOMENT_PALE = 22
+
+
+def majorite_palie(sathighs) -> bool:
+    """Vrai seulement si la majorité des moments est pâle. La moitié exacte ne suffit pas
+    (un film moitié délavé, moitié normal ne doit rien déclencher)."""
+    if not sathighs:
+        return False
+    pales = sum(float(v) < SEUIL_MOMENT_PALE for v in sathighs)
+    return pales * 2 > len(sathighs)
+
+
+def cassette_palie(info: MediaInfo) -> bool:
+    """La cassette a pâli, pas seulement une scène.
+
+    Film de plus d'une minute : SATHIGH des 24 moments, et seulement si la majorité
+    de ces moments est pâle. Une minute ou moins : le seul moment déjà mesuré
+    (saturation_high) ; le nombre de crans, plus prudent, est décidé ensuite."""
+    if info.sathigh_moments:
+        return majorite_palie(info.sathigh_moments)
+    return info.saturation_high is not None and info.saturation_high < SEUIL_MOMENT_PALE
+
+
 def saturations_des_moments(moments: list) -> tuple[tuple[float, ...], tuple[float, ...]]:
     """(SATAVG, SATHIGH) de chaque moment où les deux mesures ont été lues."""
     moy, haut = [], []

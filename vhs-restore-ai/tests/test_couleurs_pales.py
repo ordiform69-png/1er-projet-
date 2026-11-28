@@ -6,10 +6,26 @@ Jamais une mire seule pour juger la couleur.
 import sys
 from pathlib import Path
 
-from vhs_restore.probe import analyze, saturations_des_moments
+from vhs_restore.probe import MediaInfo, analyze, cassette_palie, majorite_palie, saturations_des_moments
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from test_couleur_film import PIECE, _film  # noqa: E402
+from test_couleur_film import PIECE, _film, _scene  # noqa: E402
+
+# Neige et ciel gris, avec un vêtement coloré assez grand pour le 90e centile.
+NEIGE = _scene("0xb8bcc2", [
+    (0, 0, 320, 90, "0xc5c8cc"),
+    (0, 150, 320, 90, "0xf0f1f3"),
+    (110, 40, 90, 36, "0xd2a082"),
+    (100, 74, 110, 90, "0xa02830"),
+    (108, 160, 40, 70, "0x2a3048"),
+    (160, 160, 40, 70, "0x2a3048"),
+])
+CIEL = _scene("0xb0b4b8", [
+    (0, 100, 320, 140, "0xc8ccd0"),
+    (30, 40, 70, 120, "0x8c3038"),
+    (180, 50, 50, 40, "0xd2a082"),
+    (200, 90, 80, 100, "0x3a4a38"),
+])
 
 
 def _mediane(vals):
@@ -35,6 +51,30 @@ def test_film_long_mesure_la_saturation_sur_tout_le_film(tools, tmp_path):
     # Pièce non délavée, mesurée : SATHIGH autour de 25, SATAVG autour de 11.
     assert 20 <= _mediane(info.sathigh_moments) <= 30, info.sathigh_moments
     assert 8 <= _mediane(info.saturation_moments) <= 14, info.saturation_moments
+
+
+def test_majorite_des_moments_pas_la_moitie():
+    assert majorite_palie(()) is False
+    assert majorite_palie((13.0,) * 12 + (25.0,) * 12) is False
+    assert majorite_palie((13.0,) * 13 + (40.0,) * 11) is True
+    assert majorite_palie((51.0,) * 24) is False
+    assert cassette_palie(MediaInfo(Path("neige.mkv"), sathigh_moments=(51.0,) * 24)) is False
+    assert cassette_palie(MediaInfo(Path("delave.mkv"), sathigh_moments=(13.0,) * 24)) is True
+
+
+def test_neige_ciel_et_moitie_ne_sont_pas_une_cassette_palie(tools, tmp_path):
+    neige = analyze(_film(tmp_path / "neige.mkv", [(NEIGE, 90)]), tools)
+    ciel = analyze(_film(tmp_path / "ciel.mkv", [(CIEL, 90)]), tools)
+    moitie = analyze(_film(tmp_path / "moitie.mkv",
+                           [(PIECE + ",eq=saturation=0.55", 45), (PIECE, 45)]), tools)
+    piece = analyze(_film(tmp_path / "piece_ok.mkv", [(PIECE, 90)]), tools)
+    delave = analyze(_film(tmp_path / "piece055.mkv", [(PIECE + ",eq=saturation=0.55", 90)]), tools)
+    assert _mediane(neige.sathigh_moments) >= 40, neige.sathigh_moments
+    assert _mediane(ciel.sathigh_moments) >= 30, ciel.sathigh_moments
+    assert not cassette_palie(neige) and not cassette_palie(ciel)
+    assert not cassette_palie(piece) and not cassette_palie(moitie)
+    assert cassette_palie(delave)
+    assert _mediane(delave.sathigh_moments) <= 16, delave.sathigh_moments
 
 
 def test_film_d_une_minute_ou_moins_garde_le_seul_moment(tools, tmp_path):
