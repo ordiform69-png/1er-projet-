@@ -191,6 +191,50 @@ def test_aplat_peau_ne_vire_pas_a_l_orange(tools, tmp_path):
     assert abs(t1 - t0) < 5, (t0, t1)
 
 
+def test_le_conseil_est_dit_et_la_case_decochée_ne_fait_rien(tools):
+    """La phrase exacte, sans pourcentage. « Corriger aussi ces défauts, avec prudence » décochée :
+    aucun cran en plus."""
+    pytest = __import__("pytest")
+    pytest.importorskip("PySide6")
+    from PySide6.QtWidgets import QApplication, QScrollArea
+
+    from vhs_restore.advice import PHRASE_COULEURS_PALIES, advise
+    from vhs_restore.gui import MainWindow
+
+    app = QApplication.instance() or QApplication([])
+    win = MainWindow(tools)
+    try:
+        win.resize(1280, 641)
+        win.show()
+        info = MediaInfo(Path("cassette.mkv"), duration=90, width=320, height=240,
+                         saturation_high=13, sathigh_moments=(13.0,) * 24)
+        sain = MediaInfo(Path("piece.mkv"), duration=90, saturation_high=25, sathigh_moments=(25.0,) * 24)
+        assert advise(sain) == [] or all(a.key != "couleurs" for a in advise(sain))
+        tips = [a for a in advise(info) if a.key == "couleurs"]
+        assert len(tips) == 1 and tips[0].text == PHRASE_COULEURS_PALIES
+        assert "%" not in tips[0].text and tips[0].fix == {"couleurs_auto": 2}
+        win.info = info
+        win.advice = advise(info)
+        win.s_advice.setChecked(True)
+        assert win.s_advice.text() == "Corriger aussi ces défauts, avec prudence"
+        assert any(PHRASE_COULEURS_PALIES in ligne for ligne in win._lignes_conseils())
+        assert win.settings().couleurs_auto == 2
+        win.assistant._ecrire_resume()
+        assert PHRASE_COULEURS_PALIES in win.assistant.resume.text()
+        win.s_advice.setChecked(False)
+        assert win.settings().couleurs_auto == 0
+        assert any("case décochée" in ligne and "pâli" in ligne for ligne in win._lignes_conseils())
+        win.assistant._ecrire_resume()
+        assert PHRASE_COULEURS_PALIES not in win.assistant.resume.text()
+        app.processEvents()
+        assert (win.width(), win.height()) == (1280, 641)
+        for zone in win.findChildren(QScrollArea):
+            if zone.isVisible():
+                assert zone.horizontalScrollBar().maximum() == 0
+    finally:
+        win.close()
+
+
 def test_film_d_une_minute_ou_moins_garde_le_seul_moment(tools, tmp_path):
     """Pas de moments à répartir : la mesure actuelle d'un seul moment, rien de plus."""
     info = analyze(_film(tmp_path / "court.mkv", [(PIECE, 30)]), tools)
