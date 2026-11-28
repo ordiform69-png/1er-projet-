@@ -70,9 +70,20 @@ def taille(info, est_photo: bool) -> tuple[int, int]:
 
 
 def sans_reglages(s: pipeline.Settings) -> pipeline.Settings:
-    """Image de base : le rendu choisi, sans les réglages de l'utilisateur, sans IA ni stabilisation."""
-    return dataclasses.replace(s, lumiere=0, contraste=0, couleurs=0, teinte=0, use_ai=False, stabilize=False,
-                               deinterlacer="bwdif", colorize=False)
+    """Image de base : le rendu choisi, sans les réglages de l'utilisateur, sans IA ni stabilisation.
+
+    ``couleurs_auto`` est retiré aussi : il est réappliqué avec les clics, en un seul facteur,
+    comme dans le film (pipeline.crans_couleurs)."""
+    return dataclasses.replace(s, lumiere=0, contraste=0, couleurs=0, teinte=0, couleurs_auto=0,
+                               use_ai=False, stabilize=False, deinterlacer="bwdif", colorize=False)
+
+
+def valeurs_affichees(s: pipeline.Settings) -> dict:
+    """Crans peints sur l'image « après ». Les clics « Couleurs », plus le conseil, plafonnés à +3.
+
+    La base a été filmée sans ces crans (sans_reglages). Un seul facteur, le même que le film."""
+    return {"lumiere": s.lumiere, "contraste": s.contraste,
+            "couleurs": pipeline.crans_couleurs(s), "teinte": s.teinte}
 
 
 def faire_base(info, s: pipeline.Settings, ffmpeg: str, dossier: Path, moment: float | None, est_photo: bool,
@@ -229,7 +240,7 @@ class Lumiere:
         cle = (str(info.path), None if moment is None else round(moment, 2),
                repr(dataclasses.astuple(sans_reglages(s))), scenes_vues)
         cache = self._cache if self._cache is not None and self._cache[0] == cle else None
-        valeurs, ffmpeg = self.reglages(), w.tools.ffmpeg.path
+        valeurs, ffmpeg = valeurs_affichees(s), w.tools.ffmpeg.path
         self._numero += 1
         numero, generation, annuler = self._numero, self._generation, self._annuler
         dossier = self.dossier

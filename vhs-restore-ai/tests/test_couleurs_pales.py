@@ -4,6 +4,7 @@ Scènes réalistes de test_couleur_film (pièce, jardin, grain et mollesse de VH
 Jamais une mire seule pour juger la couleur.
 """
 import dataclasses
+import re
 import subprocess
 import sys
 from fractions import Fraction
@@ -189,6 +190,50 @@ def test_aplat_peau_ne_vire_pas_a_l_orange(tools, tmp_path):
            "-update", "1", str(dest))
     t0, t1 = _teinte(_rgb_moyen(tools.ffmpeg.path, avant)), _teinte(_rgb_moyen(tools.ffmpeg.path, apres))
     assert abs(t1 - t0) < 5, (t0, t1)
+
+
+def _satavg(ffmpeg, path, debut=0.0, vf_avant=""):
+    vf = "signalstats,metadata=print:key=lavfi.signalstats.SATAVG"
+    if vf_avant:
+        vf = vf_avant + "," + vf
+    cmd = [ffmpeg, "-hide_banner", "-ss", f"{debut:.3f}", "-i", str(path), "-vf", vf,
+           "-frames:v", "8", "-an", "-f", "null", "-"]
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    vals = sorted(float(x) for x in re.findall(r"SATAVG=([\d.]+)", r.stderr))
+    assert vals, r.stderr[-400:]
+    return vals[len(vals) // 2]
+
+
+def test_image_avant_apres_et_film_meme_saturation(tools, tmp_path):
+    """« Lumière et couleurs », l'avant / après et le film : écart de SATAVG ≤ 3.
+
+    Jardin (saturation moyenne haute) avec 2 clics « Plus vives » et 2 crans de conseil :
+    le total affiché est 3. Un cran oublié sur un seul des trois chemins dépasse 3 niveaux.
+    """
+    from vhs_restore import lumiere, pipeline
+    from vhs_restore.profiles import profile_for
+
+    src = _film(tmp_path / "jardin.mkv", [(JARDIN, 4)])
+    info = analyze(src, tools)
+    profil = profile_for("equilibre", "video")
+    s = pipeline.Settings(profil, source="video", scan="progressive", restore_audio=False,
+                          preset="ultrafast", couleurs=2, couleurs_auto=2)
+    assert pipeline.crans_couleurs(s) == 3
+    original, base = lumiere.faire_base(info, s, tools.ffmpeg.path, tmp_path / "base", 1.0, False)
+    image = lumiere.composer(tools.ffmpeg.path, original, base, lumiere.valeurs_affichees(s),
+                             tmp_path / "image.png")
+    w, h = lumiere.taille(info, False)
+    droite = tmp_path / "droite.png"
+    ff("-i", str(image), "-vf", f"crop={w}:{h}:{w}:0", "-frames:v", "1", "-update", "1", str(droite))
+    film = tmp_path / "film.mp4"
+    pipeline.export(info, s, film, tools, start=1.0, duration=1.0)
+    apercu = pipeline.make_preview(info, s, tools, tmp_path / "apercu", 1.0, duration=1.0)
+    sat_image = _satavg(tools.ffmpeg.path, droite)
+    sat_film = _satavg(tools.ffmpeg.path, film, vf_avant=f"scale={w}:{h}")
+    sat_apercu = _satavg(tools.ffmpeg.path, apercu.restored, vf_avant=f"scale={w}:{h}")
+    assert abs(sat_image - sat_film) <= 3, (sat_image, sat_film, sat_apercu)
+    assert abs(sat_apercu - sat_film) <= 3, (sat_image, sat_film, sat_apercu)
+    assert abs(sat_image - sat_apercu) <= 3, (sat_image, sat_film, sat_apercu)
 
 
 def test_le_conseil_est_dit_et_la_case_decochée_ne_fait_rien(tools):
