@@ -1269,7 +1269,11 @@ def _export(info: MediaInfo, s: Settings, out_path: Path, tools: Toolset, *,
             if vide:
                 chaine_son.append("volume=0")
             if manque and not vide:
-                chaine_son.append(f"adelay={round(manque * 1000)}:all=1")
+                # En tête de chaîne : placé après le gain dynamique ou le nettoyage du souffle, puis
+                # recalé (asetpts), adelay ne retardait que d'environ 37 ms sur 80 (2 048 échantillons
+                # perdus, mesuré). Sans danger ici : un manque implique un son lu depuis le début du
+                # fichier, sans saut, donc pas d'horloge invalide.
+                chaine_son.insert(0, f"adelay={round(manque * 1000)}:all=1")
             if (avant_son or images_chauffe) and not vide:
                 # Le filtre sonore peut commencer un peu avant zéro. On recale,
                 # puis on retire exactement les mêmes secondes que les images.

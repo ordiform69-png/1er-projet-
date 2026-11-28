@@ -1309,3 +1309,10 @@ Fait par les agents de Grok, vérifié et mesuré par Claude avant fusion.
   première image en double (la source décodée commence à 0,04 s), FFmpeg 7.1 non.
 - Tests : `tests/test_ia_apercu.py` (volume paramétré sur « maximum » et « equilibre » ; le cas
   « equilibre » échoue avec le code d'avant).
+- Après la fusion, 2 tests sur 178 ont trouvé une régression due au contexte sonore étendu à
+  « Bien nettoyé » : « Retarder la voix » de 80 ms, aperçu à 4 s, +17 ms au lieu de +60 ms (film
+  juste). Cause mesurée : le silence qui comble un son retardé avant le début du fichier
+  (`adelay`), placé après le gain dynamique ou le nettoyage du souffle puis recalé, ne retardait
+  que d'environ 37 ms (2 048 échantillons perdus). Placé en tête de chaîne : exact à l'échantillon
+  (40, 80, 400 ms). Ce chemin sert aussi aux morceaux de la reprise et des passages gardés : le
+  premier morceau d'un film au son retardé avait le même défaut, jamais testé.
