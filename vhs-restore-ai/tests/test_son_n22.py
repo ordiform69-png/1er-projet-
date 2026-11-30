@@ -155,3 +155,58 @@ def test_douze_coupes_le_dernier_bip_reste_a_l_heure(profil, preset, tools, tmp_
     assert max(abs(e) for e in image) <= 20, image             # l'image reste à sa place (± ½ image)
     assert abs(son[-1]) <= 10, son
     assert max(abs(e) for e in son) <= 10, son
+
+
+# ---------------------------------------------------------------- 3. « Arrêter » pendant la séparation
+def _cassette(tmp_path):
+    from conftest import ff
+    src = tmp_path / "cassette.mp4"
+    ff("-f", "lavfi", "-i", "testsrc2=s=320x240:r=25:d=14,noise=alls=10:allf=t",
+       "-f", "lavfi", "-i", "sine=f=330:d=14",
+       "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", "-shortest", str(src))
+    return src
+
+
+def _separer_puis_arreter(tools, src, dossier, films, noms, au_film):
+    import threading
+    from vhs_restore import partage
+    from vhs_restore.tools import Cancelled
+    cancel = threading.Event()
+
+    def progres(_f, message):
+        if f"Film {au_film}" in message:
+            cancel.set()
+
+    with pytest.raises(Cancelled) as arret:
+        partage.separer(tools.ffmpeg.path, src, films, noms, True, dossier=dossier, cancel=cancel,
+                        progress=progres, duree=14.0)
+    return str(arret.value)
+
+
+def test_arreter_au_troisieme_film_efface_les_deux_premiers(tools, tmp_path):
+    """Avant : les films terminés restaient, l'écran disait « Votre film n'a pas été modifié »."""
+    src = _cassette(tmp_path)
+    dossier = tmp_path / "sorties"
+    dossier.mkdir()
+    (dossier / "Anniversaire.mp4").write_bytes(b"film d'avant")   # pas de cette séparation : gardé
+    message = _separer_puis_arreter(tools, src, dossier, [(0.0, 2.0), (2.0, 4.0), (4.0, 14.0)],
+                                    ["Noël 1988", "Vacances", "Mariage"], 3)
+    assert sorted(f.name for f in dossier.iterdir()) == ["Anniversaire.mp4"]
+    assert message == "Arrêté. Votre film n'a pas été modifié, et aucun film séparé n'a été gardé."
+    assert src.is_file()
+
+
+def test_arreter_dit_exactement_le_film_qui_reste(tools, tmp_path, monkeypatch):
+    """Un film séparé ouvert dans un lecteur ne peut pas être effacé (Windows) : la phrase le nomme."""
+    from vhs_restore import partage
+    src = _cassette(tmp_path)
+    dossier = tmp_path / "sorties"
+    dossier.mkdir()
+    vrai = partage.effacer
+    monkeypatch.setattr(partage, "effacer",
+                        lambda p: None if str(p).endswith("Noël 1988.mp4") else vrai(p))
+    message = _separer_puis_arreter(tools, src, dossier, [(0.0, 2.0), (2.0, 4.0), (4.0, 14.0)],
+                                    ["Noël 1988", "Vacances", "Mariage"], 3)
+    assert sorted(f.name for f in dossier.iterdir()) == ["Noël 1988.mp4"]
+    assert message == ("Arrêté. Votre film n'a pas été modifié. Ce film séparé n'a pas pu être effacé "
+                       f"(ouvert dans un autre programme ?) : « Noël 1988.mp4 », dans le dossier {dossier}.")

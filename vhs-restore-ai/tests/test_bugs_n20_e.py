@@ -1,7 +1,7 @@
 """Bugs n°20, agent E : fin du travail, arrêt, erreurs, copies à partager.
 
 Chaque test décrit le comportement attendu et échoue sur le code actuel
-(`xfail` strict). Les films sont fabriqués dans le dossier temporaire du test :
+(`xfail` strict). La séparation arrêtée est corrigée en n°22 (E3). Les films sont fabriqués dans le dossier temporaire du test :
 rien n'est écrit dans le dépôt.
 
 La couleur et le format se jugent sur la recette du film réaliste de la demande
@@ -97,9 +97,9 @@ def test_avertissement_derive_ne_transforme_pas_un_decalage_fixe(tools, tmp_path
     assert "ms par minute" not in textes and "lèvres" not in textes, textes
 
 
-@pytest.mark.xfail(strict=True, reason="Arrêter au 2e film laisse le 1er sur le disque")
 def test_arreter_la_separation_ne_laisse_pas_de_film(tools, tmp_path):
-    """Deux morceaux. On arrête dès que le second commence : aucun fichier ne doit rester."""
+    """Deux morceaux. On arrête dès que le second commence : aucun fichier ne doit rester.
+    Corrigé en n°22 (E3) : les films déjà écrits par cette séparation sont effacés."""
     src = tmp_path / "cassette.mp4"
     ff("-f", "lavfi", "-i", "testsrc2=s=320x240:r=25:d=14,noise=alls=10:allf=t",
        "-f", "lavfi", "-i", "sine=f=330:d=14",
@@ -112,11 +112,13 @@ def test_arreter_la_separation_ne_laisse_pas_de_film(tools, tmp_path):
         if "Film 2" in message:
             cancel.set()
 
-    with pytest.raises(Cancelled):
+    with pytest.raises(Cancelled) as arret:
         partage.separer(tools.ffmpeg.path, src, [(0.0, 2.0), (2.0, 14.0)],
                         ["Noël 1988", "Vacances"], True, dossier=dossier, cancel=cancel,
                         progress=progres, duree=14.0)
     assert list(dossier.glob("*.mp4")) == []
+    assert list(dossier.iterdir()) == []                  # ni partiel, ni verrou
+    assert "aucun film séparé n'a été gardé" in str(arret.value)
 
 
 def test_duree_annoncee_film_de_trois_heures_nest_pas_trop_courte(tmp_path):
