@@ -613,7 +613,7 @@ def _en_clair(a) -> str:
         return "son qui s'annule en partie" if a.fix.get("audio_channel_fix") == "phase" else "son d'un seul côté"
     return {"clip": "son saturé par moments", "hum": "ronflement électrique", "wind": "vent dans le micro",
             "levels": "image un peu terne", "cast": "couleurs un peu tirées",
-            "edges": "bords abîmés"}.get(a.key, a.text)
+            "edges": "bords abîmés", "couleurs": "couleurs pâlies"}.get(a.key, a.text)
 
 
 def _ilabel(text: str, icon: str) -> QWidget:
@@ -3011,7 +3011,7 @@ class MainWindow(QMainWindow):
         notes += self._lignes_conseils()
         if getattr(self, "out_note", ""):
             notes.append(self.out_note)
-        if self.info.pale_colors:
+        if self.info.pale_colors and not any(a.key == "couleurs" for a in self.advice):
             notes.append("ℹ Couleurs très pâles : film probablement décoloré. Aucune correction "
                          "automatique des couleurs n'est faite (fidélité).")
         self.warn_label.setText("\n".join(notes))

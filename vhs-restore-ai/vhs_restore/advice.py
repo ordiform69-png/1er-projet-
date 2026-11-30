@@ -10,7 +10,7 @@ from __future__ import annotations
 import dataclasses
 from dataclasses import dataclass
 
-from .probe import MediaInfo, cast_gains
+from .probe import MediaInfo, cast_gains, crans_couleurs_palies
 
 
 @dataclass(frozen=True)
@@ -18,6 +18,10 @@ class Advice:
     key: str        # hum | channel | clip | wind | levels | cast | edges
     text: str       # phrase affichée à l'utilisateur
     fix: dict       # champs de pipeline.Settings à modifier
+
+
+# Pas de pourcentage : une phrase, la même dans la liste des conseils et dans le résumé.
+PHRASE_COULEURS_PALIES = "Les couleurs de la cassette ont pâli : elles seront ravivées."
 
 
 def advise(info: MediaInfo) -> list[Advice]:
@@ -65,6 +69,10 @@ def advise(info: MediaInfo) -> list[Advice]:
             texte += (" Les couleurs changent d'une scène à l'autre (intérieur, dehors) : "
                       "la correction est un juste milieu pour tout le film.")
         out.append(Advice("cast", texte, {"gain_r": gr, "gain_g": gg, "gain_b": gb}))
+    crans = crans_couleurs_palies(info)
+    if crans:
+        # Pas de pourcentage : le père de l'utilisateur ne règle rien lui-même.
+        out.append(Advice("couleurs", PHRASE_COULEURS_PALIES, {"couleurs_auto": crans}))
     return out
 
 

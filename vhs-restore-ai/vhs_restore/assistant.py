@@ -28,7 +28,7 @@ from PySide6.QtWidgets import (QButtonGroup, QFrame, QGridLayout, QHBoxLayout, Q
                                QVBoxLayout, QWidget)
 
 from . import ergonomie, estimation, lumiere, photo, pipeline, theme, vides
-from .advice import ligne_assistant
+from .advice import PHRASE_COULEURS_PALIES, ligne_assistant
 from .profiles import PROFILES, profile_for
 from .tools import AAC, ToolError, ff_input, run, run_capture
 
@@ -1259,6 +1259,9 @@ class Assistant(QWidget):
 
         ligne("Rendu :", f"{s.profile.name}.")
         ligne("Lumière et couleurs :", (lumiere.phrase(w.lumiere.reglages()) or "comme proposé") + ".")
+        if int(getattr(s, "couleurs_auto", 0) or 0):
+            lecture.append(PHRASE_COULEURS_PALIES)
+            lignes.append(f"<b>{html.escape(PHRASE_COULEURS_PALIES)}</b>")
         if self._film():
             morceaux = []
             if w.trim_start.value():

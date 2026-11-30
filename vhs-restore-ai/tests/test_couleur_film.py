@@ -111,6 +111,6 @@ def test_piece_terne_au_tiers_n_eclaircit_plus_tout_le_film(tools, tmp_path):
     bien exposé brûlaient. La majorité du film est bien exposée : rien n'est étiré."""
     f = _film(tmp_path / "piece_terne.mkv", [(JARDIN, 30), (PIECE + TERNE, 30), (JARDIN, 30)])
     info = analyze(f, tools)
-    _, bas, haut = _lire_moment(tools.ffmpeg.path, f, info.duration / 3)
+    _, bas, haut, *_ = _lire_moment(tools.ffmpeg.path, f, info.duration / 3)
     assert bas > 35 and haut < 190            # le piège existe : au tiers, que la pièce terne
     assert not _conseil_lumiere(info), (info.level_low, info.level_high)

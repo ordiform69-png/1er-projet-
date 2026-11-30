@@ -29,6 +29,29 @@ FILM_RATES = (Fraction(12), Fraction(16), Fraction(18), Fraction(20), Fraction(2
 SOURCE_LABELS = {"video": "Vidéo analogique", "film": "Pellicule cinéma",
                  "transfer": "Pellicule transférée sur vidéo"}
 
+# Cassette pâlie. À régler ici, sur les vraies cassettes : ce sont les seuls seuils.
+# Indice : SATHIGH (signalstats, 90e centile de la saturation, 0 = gris), médiane des
+# 24 moments si le film dure plus d'une minute. Une minute ou moins : le seul moment
+# déjà mesuré (saturation_high), et au plus CRANS_COULEURS_COURT cran.
+#
+# Mesuré sur les scènes réalistes (pièce, jardin, neige, ciel gris, grain de VHS) :
+#   pièce non délavée ............... 25     cible : la plus terne des scènes saines
+#   jardin non délavé ............... 40
+#   neige avec une veste rouge ...... 51     scène pâle, pull vif : rien
+#   ciel gris avec un manteau ....... 34
+#   pièce × 0,70 .................... 17     → 1 cran (× 1,12, vers 25)
+#   pièce × 0,55 .................... 13     → 2 crans (× 1,24)
+#   jardin × 0,55 ................... 23     → rien : au niveau d'une pièce saine
+#   jardin × 0,70 ................... 29     → rien
+#   noir et blanc ................... 0
+# On ne pousse pas une pièce saine vers le jardin. Un cran = +12 % (pipeline.PAS_COULEURS).
+# Avec les clics « Plus vives », le total ne dépasse pas +3 crans.
+SEUIL_MOMENT_PALE = 22          # en dessous, le moment est pâle ; la majorité des moments doit l'être
+SATHIGH_UN_CRAN = 16            # de ce seuil jusqu'à SEUIL_MOMENT_PALE : un cran
+SATHIGH_NOIR_ET_BLANC = 8       # en dessous : noir et blanc (comme MediaInfo.black_and_white), rien
+CRANS_COULEURS_MAX = 2          # crans proposés au plus
+CRANS_COULEURS_COURT = 1        # film d'une minute ou moins, seulement s'il est nettement pâle
+
 
 @dataclass
 class MediaInfo:
@@ -61,6 +84,11 @@ class MediaInfo:
     repeated_frames: float | None = None   # part d'images quasi identiques à la précédente
     saturation: float | None = None        # saturation moyenne (signalstats, 0 = gris)
     saturation_high: float | None = None   # saturation des pixels les plus colorés (SATHIGH)
+    # Film de plus d'une minute : SATAVG et SATHIGH de chacun des 24 moments déjà lus
+    # (même lecture que la dominante). Vide pour une minute ou moins : on garde alors
+    # la mesure d'un seul moment (saturation / saturation_high).
+    saturation_moments: tuple[float, ...] = ()
+    sathigh_moments: tuple[float, ...] = ()
     level_low: float | None = None         # médiane de YLOW (percentile bas de la luminance)
     level_high: float | None = None        # médiane de YHIGH (percentile haut)
     cast_rgb: tuple[float, float, float] | None = None   # R, G, B d'un gris du film (dominante)
@@ -285,15 +313,25 @@ def _images_reduites(ffmpeg: str, path: Path, start: float, images: int) -> byte
     return m[0] if m else None
 
 
+def _mediane_signal(texte: str, cle: str) -> float | None:
+    """Médiane d'une mesure signalstats imprimée pendant la lecture d'un moment."""
+    vals = sorted(float(x) for x in re.findall(rf"signalstats\.{cle}=([\d.]+)", texte))
+    if not vals:
+        return None
+    return vals[len(vals) // 2]
+
+
 def _lire_moment(ffmpeg: str, path: Path, start: float,
-                 images: int = 1) -> tuple[bytes, float | None, float | None] | None:
-    """Une lecture courte : l'image réduite (pour la couleur) et les niveaux YLOW / YHIGH de
-    l'image entière (pour la lumière, mêmes mesures que l'analyse d'un moment)."""
+                 images: int = 1) -> tuple[bytes, float | None, float | None, float | None, float | None] | None:
+    """Une lecture courte : l'image réduite (pour la couleur), les niveaux YLOW / YHIGH et
+    la saturation SATAVG / SATHIGH de l'image entière (mêmes mesures que l'analyse d'un moment)."""
     try:
         r = capture([ffmpeg, "-hide_banner", "-nostdin",
                      "-ss", f"{max(0.0, start):.3f}", *ff_input(path), "-map", "0:v:0", "-vf",
                      "signalstats,metadata=print:key=lavfi.signalstats.YLOW,"
                      "metadata=print:key=lavfi.signalstats.YHIGH,"
+                     "metadata=print:key=lavfi.signalstats.SATAVG,"
+                     "metadata=print:key=lavfi.signalstats.SATHIGH,"
                      f"scale={COULEUR_L}:{COULEUR_H},format=rgb24",
                      "-frames:v", str(images), "-an", "-f", "rawvideo", "-"],
                     capture_output=True, timeout=60, stdin=subprocess.DEVNULL,
@@ -305,11 +343,79 @@ def _lire_moment(ffmpeg: str, path: Path, start: float,
     texte = r.stderr.decode("utf-8", "replace") if isinstance(r.stderr, bytes) else str(r.stderr or "")
     bas = re.findall(r"signalstats\.YLOW=([\d.]+)", texte)
     haut = re.findall(r"signalstats\.YHIGH=([\d.]+)", texte)
-    return r.stdout, (float(bas[0]) if bas else None), (float(haut[0]) if haut else None)
+    return (r.stdout, (float(bas[0]) if bas else None), (float(haut[0]) if haut else None),
+            _mediane_signal(texte, "SATAVG"), _mediane_signal(texte, "SATHIGH"))
 
 
-def lire_moments(ffmpeg: str, path: Path, duree: float) -> list[tuple[bytes, float | None, float | None]]:
-    """24 moments répartis de 3 % à 97 % du film (plus d'une minute) ; [] sinon."""
+def majorite_palie(sathighs) -> bool:
+    """Vrai seulement si la majorité des moments est pâle. La moitié exacte ne suffit pas
+    (un film moitié délavé, moitié normal ne doit rien déclencher)."""
+    if not sathighs:
+        return False
+    pales = sum(float(v) < SEUIL_MOMENT_PALE for v in sathighs)
+    return pales * 2 > len(sathighs)
+
+
+def crans_pour_sathigh(sathigh: float) -> int:
+    """0, 1 ou 2 crans pour ramener ce SATHIGH vers une pièce non délavée (environ 25)."""
+    if sathigh < SATHIGH_NOIR_ET_BLANC or sathigh >= SEUIL_MOMENT_PALE:
+        return 0
+    if sathigh >= SATHIGH_UN_CRAN:
+        return 1
+    return CRANS_COULEURS_MAX
+
+
+def _mediane(vals) -> float:
+    v = sorted(float(x) for x in vals)
+    k = len(v) // 2
+    return v[k] if len(v) % 2 else (v[k - 1] + v[k]) / 2
+
+
+def crans_couleurs_palies(info: MediaInfo) -> int:
+    """Crans proposés pour raviver une cassette pâlie. 0, 1 ou 2.
+
+    Rien pour une photo, un noir et blanc, ou si la majorité des moments n'est pas pâle.
+    Film d'une minute ou moins : la mesure d'un seul moment, et seulement s'il est
+    nettement pâle (la bande des deux crans) — un cran, pas deux."""
+    if info.container == "image" or info.black_and_white:
+        return 0
+    if info.sathigh_moments:
+        if not majorite_palie(info.sathigh_moments):
+            return 0
+        return crans_pour_sathigh(_mediane(info.sathigh_moments))
+    if info.saturation_high is None:
+        return 0
+    if crans_pour_sathigh(info.saturation_high) < CRANS_COULEURS_MAX:
+        return 0
+    return CRANS_COULEURS_COURT
+
+
+def cassette_palie(info: MediaInfo) -> bool:
+    """La cassette a pâli, pas seulement une scène.
+
+    Film de plus d'une minute : SATHIGH des 24 moments, et seulement si la majorité
+    de ces moments est pâle. Une minute ou moins : le seul moment déjà mesuré
+    (saturation_high) ; le nombre de crans, plus prudent, est décidé ensuite."""
+    if info.sathigh_moments:
+        return majorite_palie(info.sathigh_moments)
+    return info.saturation_high is not None and info.saturation_high < SEUIL_MOMENT_PALE
+
+
+def saturations_des_moments(moments: list) -> tuple[tuple[float, ...], tuple[float, ...]]:
+    """(SATAVG, SATHIGH) de chaque moment où les deux mesures ont été lues."""
+    moy, haut = [], []
+    for m in moments:
+        if len(m) >= 5 and m[3] is not None and m[4] is not None:
+            moy.append(float(m[3]))
+            haut.append(float(m[4]))
+    return tuple(moy), tuple(haut)
+
+
+def lire_moments(ffmpeg: str, path: Path, duree: float) -> list:
+    """24 moments répartis de 3 % à 97 % du film (plus d'une minute) ; [] sinon.
+
+    Chaque moment : image réduite, YLOW, YHIGH, SATAVG, SATHIGH. Pas de lecture en plus :
+    la saturation est imprimée pendant la lecture déjà faite pour la dominante."""
     if duree <= 60:
         return []
     out = []
@@ -602,6 +708,7 @@ def analyze(path: str | Path, tools: Toolset, idet_frames: int = IDET_FRAMES) ->
             sig["repeated_fields"], sig["repeated_frames"], sig["saturation"], sig["saturation_high"]
         info.level_low, info.level_high = sig.get("level_low"), sig.get("level_high")
         moments = lire_moments(tools.ffmpeg.path, p, info.duration)
+        info.saturation_moments, info.sathigh_moments = saturations_des_moments(moments)
         info.cast_rgb, info.couleur_variable = couleur_du_film(tools.ffmpeg.path, p, info.duration, start,
                                                                moments)
         niveaux = niveaux_des_moments(moments)
