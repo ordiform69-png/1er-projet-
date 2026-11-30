@@ -996,15 +996,30 @@ def systeme_de_fichiers(path: Path) -> str:
 
 
 def check_fat32(info: MediaInfo, s: Settings, out_dir: Path, start: float | None = None,
-                duration: float | None = None) -> None:
+                duration: float | None = None) -> str | None:
     """Clé USB ou carte SD en FAT32 : un fichier ne peut pas y dépasser 4 Go. On le dit avant
-    des heures de travail (taille estimée sans la marge de prudence)."""
+    des heures de travail (taille estimée sans la marge de prudence).
+
+    n°22, E4 : disque dont on ne lit pas le format (lecteur réseau, le plus souvent en NTFS) :
+    un avertissement, jamais un refus. Renvoyé (et journalisé) ; None si rien à dire."""
     final, _ = disk_needs(info, s, start, duration)
-    if final / 1.5 > 3.6 * GB and systeme_de_fichiers(out_dir).upper().startswith("FAT"):
+    if final / 1.5 <= 3.6 * GB:
+        return None
+    format_disque = systeme_de_fichiers(out_dir).upper()
+    taille = f"{final / 1.5 / GB:.1f}".replace(".", ",")
+    if format_disque.startswith("FAT"):
         raise ToolError(f"Le dossier de sortie est sur une clé USB ou une carte au format FAT32, qui n'accepte "
                         f"pas de fichier de plus de 4 Go ; le film restauré devrait faire environ "
-                        f"{final / 1.5 / GB:.1f} Go".replace(".", ",") + ". Choisissez un dossier sur l'ordinateur (par exemple "
+                        f"{taille} Go. Choisissez un dossier sur l'ordinateur (par exemple "
                         "« Vidéos ») avec « Dossier de sortie », puis recommencez.")
+    if format_disque:
+        return None
+    avertissement = (f"Le film restauré devrait faire environ {taille} Go. Le format du disque de sortie "
+                     "n'a pas pu être lu (lecteur réseau ?). S'il s'agit d'une clé USB ou d'une carte au "
+                     "format FAT32, un fichier de plus de 4 Go n'y tient pas : choisissez alors un dossier "
+                     "sur l'ordinateur. Sur un disque réseau ou NTFS, il n'y a rien à faire.")
+    log.warning(avertissement)
+    return avertissement
 
 
 def output_base(info: MediaInfo, s: Settings) -> str:

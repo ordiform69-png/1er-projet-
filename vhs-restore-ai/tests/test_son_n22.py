@@ -210,3 +210,32 @@ def test_arreter_dit_exactement_le_film_qui_reste(tools, tmp_path, monkeypatch):
     assert sorted(f.name for f in dossier.iterdir()) == ["Noël 1988.mp4"]
     assert message == ("Arrêté. Votre film n'a pas été modifié. Ce film séparé n'a pas pu être effacé "
                        f"(ouvert dans un autre programme ?) : « Noël 1988.mp4 », dans le dossier {dossier}.")
+
+
+# ---------------------------------------------------------------- 4. disque de format inconnu, film > 4 Go
+@pytest.mark.parametrize("heures", [3, 10])
+def test_disque_inconnu_avertit_sans_jamais_refuser(heures, monkeypatch, tmp_path):
+    """Lecteur réseau (format illisible) : avertissement, jamais un refus. FAT32 lu : refus, comme avant."""
+    from fractions import Fraction
+    from vhs_restore.probe import MediaInfo
+    from vhs_restore.tools import ToolError
+    info = MediaInfo(path=tmp_path / "cassette.mpg", has_audio=True, duration=heures * 3600,
+                     fps=Fraction(25), width=720, height=576)
+    s = pipeline.Settings(PROFILES["equilibre"])
+    monkeypatch.setattr(pipeline, "systeme_de_fichiers", lambda _p: "")
+    avertissement = pipeline.check_fat32(info, s, tmp_path)
+    assert avertissement.startswith("Le film restauré devrait faire environ "), avertissement
+    assert "n'a pas pu être lu (lecteur réseau ?)" in avertissement
+    assert "Sur un disque réseau ou NTFS, il n'y a rien à faire." in avertissement
+    court = pipeline.check_fat32(dataclasses_replace(info, duration=1800), s, tmp_path)
+    assert court is None                                        # 30 min : moins de 4 Go, rien à dire
+    monkeypatch.setattr(pipeline, "systeme_de_fichiers", lambda _p: "NTFS")
+    assert pipeline.check_fat32(info, s, tmp_path) is None
+    monkeypatch.setattr(pipeline, "systeme_de_fichiers", lambda _p: "FAT32")
+    with pytest.raises(ToolError, match="FAT32"):
+        pipeline.check_fat32(info, s, tmp_path)
+
+
+def dataclasses_replace(obj, **kw):
+    import dataclasses
+    return dataclasses.replace(obj, **kw)
