@@ -1316,3 +1316,18 @@ Fait par les agents de Grok, vérifié et mesuré par Claude avant fusion.
   que d'environ 37 ms (2 048 échantillons perdus). Placé en tête de chaîne : exact à l'échantillon
   (40, 80, 400 ms). Ce chemin sert aussi aux morceaux de la reprise et des passages gardés : le
   premier morceau d'un film au son retardé avait le même défaut, jamais testé.
+
+## Couleurs pâlies ravivées d'office : fusion d'Astra n°5, et l'indice pour régler les seuils — 30 novembre 2026
+
+- Fusion de `gpt/couleurs-pales` (« fais les 2 » de l'utilisateur, après la recommandation de
+  fusionner). Vérifié par Claude avant : code relu (le conseil est `couleurs_auto`, ajouté aux
+  clics, total plafonné à +3 crans), suite complète sur la branche (540 passés ; 3 échecs dus à
+  la machine de test, disque plein et lenteur, repassés seuls), mesures refaites sur 16 cassettes
+  simulées : aucune fausse alerte sur les 6 saines ; pièce et neige délavées : +1 / +2.
+- Limite connue, dite à l'utilisateur : seuils réglés sur des images de synthèse, et prudents.
+  Une cassette pleine de scènes colorées (jardin, dehors) reste au-dessus du seuil même délavée.
+- Ajout de Claude : « Détails du fichier », ligne « Couleur », donne l'indice (SATHIGH médian des
+  24 moments) et la proposition (« Couleurs pâlies — indice 17 : ravivées d'un cran »). Il sert à
+  régler `SEUIL_MOMENT_PALE` et `SATHIGH_UN_CRAN` (en tête de `probe.py`) sur les vraies cassettes :
+  l'utilisateur donne l'indice et le nombre de clics « Plus vives » qui lui paraissent justes.
+  Vérifié à 150 % (ligne entière). Test : `test_details_du_fichier_donnent_l_indice_de_couleur`.

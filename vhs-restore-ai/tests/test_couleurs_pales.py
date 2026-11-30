@@ -286,3 +286,26 @@ def test_film_d_une_minute_ou_moins_garde_le_seul_moment(tools, tmp_path):
     assert info.sathigh_moments == () and info.saturation_moments == ()
     assert info.saturation is not None and info.saturation_high is not None
     assert 20 <= info.saturation_high <= 30, info.saturation_high
+
+
+def test_details_du_fichier_donnent_l_indice_de_couleur():
+    """« Détails du fichier » montre l'indice (SATHIGH médian) : l'utilisateur le lit sur ses vraies
+    cassettes et dit combien de clics « Plus vives » lui paraissent justes, pour régler les seuils."""
+    from pathlib import Path as _P
+    from vhs_restore.probe import MediaInfo
+
+    def ligne(**kw):
+        return MediaInfo(_P("cassette.avi"), **kw).summary()["Couleur"]
+
+    assert ligne(saturation=10, saturation_high=25, sathigh_moments=(13.0,) * 24) == \
+        "Couleurs pâlies — indice 13 : ravivées de 2 crans"
+    assert ligne(saturation=10, saturation_high=25, sathigh_moments=(17.0,) * 24) == \
+        "Couleurs pâlies — indice 17 : ravivées d'un cran"
+    assert ligne(saturation=10, saturation_high=25, sathigh_moments=(25.0,) * 24) == "Couleur — indice 25"
+    # moitié pâle seulement : rien de proposé, l'indice (médiane) est donné quand même
+    assert ligne(saturation=10, saturation_high=25,
+                 sathigh_moments=(13.0,) * 12 + (25.0,) * 12).startswith("Couleur — indice ")
+    assert ligne(saturation=1, saturation_high=3) == "Noir et blanc probable"
+    assert ligne(saturation=10, saturation_high=30) == "Couleur — indice 30"     # film court
+    assert ligne(saturation=10) == "Couleur"
+    assert ligne() == "Inconnue"

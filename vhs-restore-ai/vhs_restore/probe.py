@@ -135,6 +135,31 @@ class MediaInfo:
     def pale_colors(self) -> bool:
         return self.saturation_high is not None and 8 <= self.saturation_high < 20
 
+    @property
+    def indice_couleur(self) -> float | None:
+        """Vivacité des pixels les plus colorés (SATHIGH) : médiane des 24 moments, sinon le seul
+        moment mesuré. C'est l'indice des seuils de la cassette pâlie (en tête de ce fichier)."""
+        if self.sathigh_moments:
+            return _mediane(self.sathigh_moments)
+        return self.saturation_high
+
+    def phrase_couleur(self) -> str:
+        """Ligne « Couleur » de « Détails du fichier », avec l'indice : il sert à régler les seuils
+        sur les vraies cassettes (l'utilisateur le lit et dit combien de clics « Plus vives »
+        lui paraissent justes)."""
+        if self.black_and_white:
+            return "Noir et blanc probable"
+        indice = self.indice_couleur
+        if indice is None:
+            return "Couleur" if self.saturation is not None else "Inconnue"
+        crans = crans_couleurs_palies(self)
+        if crans:
+            ravive = "d'un cran" if crans == 1 else f"de {crans} crans"
+            return f"Couleurs pâlies — indice {indice:.0f} : ravivées {ravive}"
+        if self.pale_colors and not self.sathigh_moments:
+            return f"Couleurs très pâles (film décoloré ou noir et blanc teinté) — indice {indice:.0f}"
+        return f"Couleur — indice {indice:.0f}"
+
     def summary(self) -> dict[str, str]:
         scan_txt = {"progressive": "Progressive", "tff": "Entrelacée, trame haute en premier (TFF)",
                     "bff": "Entrelacée, trame basse en premier (BFF)",
@@ -155,9 +180,7 @@ class MediaInfo:
             "Norme probable": std,
             "Audio": (self.audio_desc + (" — Aucun son entendu dans les extraits analysés" if self.audio_silent else "")
                       if self.audio_desc else "aucune piste audio (film muet ?)"),
-            "Couleur": ("Noir et blanc probable" if self.black_and_white else
-                        "Couleurs très pâles (film décoloré ou noir et blanc teinté)" if self.pale_colors else
-                        "Couleur" if self.saturation is not None else "Inconnue"),
+            "Couleur": self.phrase_couleur(),
             "Origine suggérée": f"{SOURCE_LABELS[self.suggested_source]} — {self.source_reason}",
         }
 
