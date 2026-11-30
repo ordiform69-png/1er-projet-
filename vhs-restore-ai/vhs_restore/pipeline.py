@@ -1400,12 +1400,23 @@ def _concat_sans_recompression(tools: Toolset, morceaux: list[Path], dest: Path,
     for morceau in morceaux:
         nom = morceau.resolve().as_posix().replace("'", "'\\''")
         lignes.append(f"file '{nom}'")
+        r = run_capture([tools.ffprobe.path, "-v", "error", "-select_streams", "v:0",
+                         "-show_entries", "stream=start_time,duration", "-of", "csv=p=0", str(morceau)])
+        debut_image, duree_image = (r.stdout.strip().split(",") + ["", ""])[:2]
         # Le premier paquet AAC est un délai d'encodeur à temps négatif. Sans inpoint,
         # l'assemblage le ramène à zéro et retarde l'image d'une trame (21 ms).
-        lignes.append("inpoint 0.000000")
-        r = run_capture([tools.ffprobe.path, "-v", "error", "-select_streams", "v:0",
-                         "-show_entries", "stream=duration", "-of", "csv=p=0", str(morceau)])
-        lignes.append(f"duration {float(r.stdout.strip()):.9f}")
+        inpoint = 0.0
+        if sans_audio:
+            # n°22, E2 : image seule (le son est recollé à part, _assembler_parties). Un morceau
+            # pris au début du fichier peut commencer son image à 0,04 s (images B) : sans ce
+            # point d'entrée, l'image de ce morceau et celle des suivants se chevauchaient de
+            # deux images, et tout ce qui suit le premier raccord arrivait 40 ms trop tôt.
+            try:
+                inpoint = max(0.0, float(debut_image))
+            except ValueError:
+                inpoint = 0.0
+        lignes.append(f"inpoint {inpoint:.6f}")
+        lignes.append(f"duration {float(duree_image):.9f}")
     liste.write_text("\n".join(lignes) + "\n", encoding="utf-8")
     cmd = [tools.ffmpeg.path, "-hide_banner", "-nostdin", "-y", "-loglevel", "error",
            "-f", "concat", "-safe", "0", "-i", str(liste), "-c", "copy"]
@@ -1504,7 +1515,11 @@ def _export_morceaux(info: MediaInfo, s: Settings, out_path: Path, tools: Toolse
             faits += duree
         if progress:
             progress(0.98, "Assemblage des morceaux…")
-        _concat_sans_recompression(tools, fichiers, part, cancel)
+        # n°22, E2 : collés avec le son AAC copié, chaque raccord ajoutait environ 2,7 ms de son
+        # (la demi-trame AAC que le conteneur ne saute pas) : 12 coupes, dernier bip 32 ms trop
+        # tard, compté en échantillons comme un lecteur le joue. Comme pour les parties : image
+        # copiée, son de chaque morceau coupé à la durée de son image, un seul AAC.
+        _assembler_parties(tools, fichiers, part, cancel)
         finaliser(part, out_path)           # lecteur vidéo qui garde le fichier : réessai, rien de perdu
         with copie_annexe(out_path, "La copie du son"):
             _write_audio_copy(out_path, info, s, tools, cancel, progress)

@@ -102,3 +102,56 @@ def test_atempo_de_pellicule_n_avance_plus_le_bip(tools):
           f"après : moyenne {sum(apres) / len(apres):+.1f} ms, de {min(apres):+.1f} à {max(apres):+.1f}")
     assert abs(sum(apres) / len(apres)) <= 3, apres
     assert max(abs(e) for e in apres) <= 8, apres
+
+
+# ---------------------------------------------------------------- 2. raccords des passages gardés
+def _bips_et_eclairs(chemin):
+    """Instants (s) des débuts de bip (1 ms près) et des éclairs (image exacte)."""
+    import re
+    import subprocess
+    r = subprocess.run(["ffmpeg", "-hide_banner", "-nostdin", "-i", str(chemin), "-filter_complex",
+                        "[0:v:0]signalstats,metadata=print:key=lavfi.signalstats.YAVG[v];"
+                        "[0:a:0]silencedetect=n=-30dB:d=0.2[a]", "-map", "[v]", "-map", "[a]",
+                        "-f", "null", "-"], capture_output=True, text=True)
+    eclairs, prec = [], False
+    for t, y in re.findall(r"pts_time:([\d.]+)\s*\n[^\n]*?lavfi\.signalstats\.YAVG=([\d.]+)", r.stderr):
+        clair = float(y) > 128
+        if clair and not prec:
+            eclairs.append(float(t))
+        prec = clair
+    return [float(t) for t in re.findall(r"silence_end: ([\d.]+)", r.stderr)], eclairs
+
+
+@pytest.mark.parametrize("profil,preset", [("fidele", "ultrafast"), ("equilibre", "medium")])
+def test_douze_coupes_le_dernier_bip_reste_a_l_heure(profil, preset, tools, tmp_path):
+    """26 s, un éclair et un bip (30 ms) à chaque seconde + 0,2 s. On garde [0,1], [2,3]… [24,25] :
+    13 passages, 12 coupes, 13 s. Le bip du passage k doit tomber à k + 0,2 s.
+    Avant (n°20) : environ 3 ms de retard par raccord, dernier bip 54 ms trop tard. Mesuré en n°22
+    sur la base : +32 ms en « ultrafast » (sans images B) ; avec les images B du réglage par
+    défaut (« medium »), +24 ms PAR raccord (+310 ms au dernier bip) et l'image 21 ms en retard."""
+    import dataclasses
+    from conftest import ff
+    src = tmp_path / "reperes.mp4"
+    ff("-f", "lavfi", "-i",
+       "color=c=0x202020:s=320x240:r=25:d=26,"
+       "drawbox=x=0:y=0:w=iw:h=ih:c=white:t=fill:enable='between(mod(t\\,1)\\,0.19\\,0.21)'",
+       "-f", "lavfi", "-i",
+       "aevalsrc='0.7*sin(2*PI*2000*t)*gte(mod(t\\,1)\\,0.2)*lt(mod(t\\,1)\\,0.23)':s=48000:d=26",
+       "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "pcm_s16le", str(src))
+    info = dataclasses.replace(analyze(src, tools), scan="progressive")
+    s = pipeline.Settings(PROFILES[profil], preset=preset, crf=30, scan="progressive")
+    passages = [(2.0 * k, 2.0 * k + 1) for k in range(13)]
+    out = pipeline.export(info, s, tmp_path / "coupes.mp4", tools, passages=passages)
+    # Le son compté en ÉCHANTILLONS décodés (comme un lecteur le joue), pas en horodatages :
+    # silencedetect suit les horodatages du conteneur et ne voyait aucun retard.
+    from test_bugs_n20_a import _bips
+    bips = _bips(tools.ffmpeg.path, out, ecart_min=0.5)
+    _, eclairs = _bips_et_eclairs(out)
+    assert len(bips) == 13 and len(eclairs) == 13, (len(bips), len(eclairs), bips[-3:], eclairs[-3:])
+    son = [(b - (k + 0.2)) * 1000 for k, b in enumerate(bips)]
+    image = [(e - (k + 0.2)) * 1000 for k, e in enumerate(eclairs)]
+    print(f"\n[mesure raccords {profil}, {preset}] bip − attendu : premier {son[0]:+.1f} ms, dernier {son[-1]:+.1f} ms "
+          f"(pire {max(son, key=abs):+.1f}) ; éclairs de {min(image):+.0f} à {max(image):+.0f} ms")
+    assert max(abs(e) for e in image) <= 20, image             # l'image reste à sa place (± ½ image)
+    assert abs(son[-1]) <= 10, son
+    assert max(abs(e) for e in son) <= 10, son
