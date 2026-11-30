@@ -69,7 +69,13 @@ def test_mono_duration_and_offset(mono, tools, tmp_path):
 
 
 def test_drift_and_copy(mono, tools, tmp_path):
-    assert pipeline.audio_filters(mono, S(audio_drift_ms_per_min=600))[-1].startswith("atempo=1.01")
+    # n°22 (E1) : la dérive est rééchantillonnée (asetrate à 48 000 × M), plus passée par atempo,
+    # qui avançait le son de 21 ms. 600 ms/min : le son va 1 % plus vite.
+    chaine = pipeline.audio_filters(mono, S(audio_drift_ms_per_min=600))
+    assert chaine[-1] == "aresample=48000" and not any(f.startswith("atempo") for f in chaine), chaine
+    haute, cadence = chaine[-3], chaine[-2]
+    assert haute.startswith("aresample=") and cadence.startswith("asetrate="), chaine
+    assert abs(int(cadence.split("=")[1]) / int(haute.split("=")[1]) - 1 / 0.99) < 1e-6, chaine
     out = pipeline.export(mono, S(audio_copy="flac", audio_mains_hz=50), tmp_path / "c.mp4", tools)
     flac = out.with_suffix(".flac")
     assert flac.is_file() and streams(flac)["audio"]["codec_name"] == "flac"

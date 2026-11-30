@@ -197,7 +197,7 @@ def _tempo_factor(info: MediaInfo, s: Settings, *, drift: bool) -> float:
     return f
 
 
-def _atempo_chain(factor: float) -> list[str]:
+def _atempo_chain(factor: float, frequence: int = 0) -> list[str]:
     # 1e-7 (n°20, A3) : avec 1e-4, une dérive de moins de 6 ms par minute était ignorée
     # (5 ms/min laissaient 0,9 s de décalage à la fin d'un film de 3 h).
     if abs(factor - 1.0) < 1e-7:
@@ -210,13 +210,48 @@ def _atempo_chain(factor: float) -> list[str]:
         chain.append("atempo=0.5")
         f /= 0.5
     chain.append(f"atempo={f:.6f}")
+    if frequence > 0:
+        # n°22, E1 : chaque atempo avance le son d'une demi-fenêtre (fenêtre = puissance de 2
+        # au-dessus de fréquence / 24 : 1 024 échantillons à 32 000, 44 100 et 48 000 Hz, soit
+        # 21 ms à 48 000 Hz ; mesuré). On retarde son entrée d'autant. aecho (entrée coupée,
+        # écho seul, sans perte) décale les ÉCHANTILLONS sans toucher à l'horloge : adelay,
+        # lui, perd des échantillons après un recalage (asetpts) et casse l'horloge d'un son
+        # lu après un saut (-ss), donc celle de l'aperçu et des passages gardés.
+        fenetre = 1 << max(0, math.ceil(math.log2(max(1.0, frequence / 24))))
+        retard = (fenetre // 2 + 0.5) * 1000 / frequence     # aecho tronque : + ½ échantillon
+        compense = f"aecho=in_gain=0:out_gain=1:delays={retard:.6f}:decays=1"
+        chain = [x for etage in chain for x in (compense, etage)]
     return chain
 
 
 def _atempo_filters(info: MediaInfo, s: Settings, *, drift: bool = True) -> list[str]:
+    """Vitesse du son : la dérive par rééchantillonnage, la cadence de pellicule par atempo.
+
+    n°22, E1 : la dérive passait par atempo, qui avance le son de 21 ms (à 48 000 Hz) et
+    déplace chaque attaque de quelques ms selon la fenêtre (mesuré sur le film à repères :
+    bip de 10 à 21 ms trop tôt). Une dérive est une horloge du son un peu rapide ou lente :
+    on la corrige comme telle, en changeant la cadence des échantillons (asetrate) puis en
+    revenant à la fréquence d'origine (aresample). Exact à l'échantillon, sans avance ;
+    la hauteur du son suit, de 2,6 cents à ±92 ms/min et 11,5 cents à ±400 ms/min, sous le
+    seuil d'écoute (environ 5 cents), et c'est la hauteur juste si la bande défilait mal.
+    asetrate ne prend qu'un entier : on travaille à fréquence × M (M de 8 à 32, celui qui
+    tombe le plus juste), soit moins d'un millionième d'erreur (moins de 11 ms sur 3 h)."""
     if not info.has_audio:
         return []
-    return _atempo_chain(_tempo_factor(info, s, drift=drift))
+    total = _tempo_factor(info, s, drift=drift)
+    if abs(total - 1.0) < 1e-7:
+        return []
+    # Fréquence connue en tête : DeepFilterNet rend du 48 000 Hz, quelle que soit la source.
+    frequence = int(getattr(info, "audio_rate", 0) or 0) or 48000
+    chain = [f"aresample={frequence}"]
+    cadence = _tempo_factor(info, s, drift=False)          # pellicule re-cadencée : atempo
+    derive = total / cadence
+    if abs(derive - 1.0) >= 1e-7:
+        m = min(range(8, 33), key=lambda k: (abs(round(frequence * k * derive) / (frequence * k) - derive), k))
+        chain += [f"aresample={frequence * m}", f"asetrate={round(frequence * m * derive)}",
+                  f"aresample={frequence}"]
+    chain += _atempo_chain(cadence, frequence)
+    return chain
 
 
 def _ff_filter_path(path: str) -> str:
