@@ -75,7 +75,17 @@ def test_video_pipeline_unchanged(A):
     pal = A("pal_tff")
     assert pipeline.filter_chain(pal, pipeline.Settings(PROFILES["maximum"], resolution="1080")) == (
         "bwdif=mode=send_field:parity=tff:deint=all,removegrain=m0=1:m1=1:m2=1,format=yuv420p10le,"
-        "hqdn3d=4:7:6:10,lutyuv=y='val*(4341/4096)+(-8.5)*(1023/255)':u='val*(4587/4096)+(-16.5)*(1023/255)':"
+        "hqdn3d=4:7:6:10,"
+        # n°22 B : couleur recalée sur la luminance (guided), un seul maillon après le débruitage
+        "split=3[cnA][cnB][cnC];[cnC]extractplanes=y[cnY];[cnY]split=3[cnY0][cnY1][cnY2];"
+        "[cnY1]scale=iw/2:ih/2:flags=area[cnG];[cnG]split=3[cnGu][cnGv][cnGm];"
+        "[cnY0][cnGu][cnGv]mergeplanes=map1s=1:map2s=2:format=yuv420p10le[cnI];"
+        "[cnI][cnB]guided=radius=12:eps=0.0003:mode=fast:sub=3:guidance=on:planes=6[cnF];"
+        "[cnGm]scale=iw/4:ih/4:flags=area[cnMq];[cnMq]sobel=scale=4:delta=-600[cnD0];"
+        "[cnD0]dilation[cnD1];[cnD1]dilation[cnD2];[cnD2]scale=iw*4:ih*4:flags=bilinear[cnM];"
+        "[cnM]split[cnMu][cnMv];[cnY2][cnMu][cnMv]mergeplanes=map1s=1:map2s=2:format=yuv420p10le[cnK];"
+        "[cnA][cnF][cnK]maskedmerge=planes=6,"
+        "lutyuv=y='val*(4341/4096)+(-8.5)*(1023/255)':u='val*(4587/4096)+(-16.5)*(1023/255)':"
         "v='val*(4587/4096)+(-16.5)*(1023/255)',scale=1440:1080:flags=lanczos:in_color_matrix=bt601:"
         "out_color_matrix=bt709,format=yuv420p10le,cas=strength=0.45,setsar=1/1,format=yuv420p")
     assert profile_for("equilibre", "video") == PROFILES["equilibre"]
