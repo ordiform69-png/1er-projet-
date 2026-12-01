@@ -587,8 +587,10 @@ def _filtres_eq(contraste: float, saturation: float, gamma: float) -> list[str]:
     Crans « Plus vives » (``saturation`` venue de reglages_image) : lutyuv n'applique que la base,
     puis vibrance en RVB 16 bits (rgb48le, jamais de 8 bits ici). vibrance et huesaturation gardent
     la luminance (lerp autour de la luma BT.601) : seule la couleur change. Elles travaillent donc
-    sur une copie à la taille de la couleur 4:2:0 (moitié en largeur et en hauteur), et blend
-    reprend la luminance d'origine, intacte, avec la couleur de la copie. blend impose à la copie
+    sur une copie à la taille de la couleur 4:2:0 (moitié en largeur et en hauteur : celle du film
+    exporté), et blend reprend la luminance d'origine, intacte, avec la couleur de la copie.
+    full_chroma_int : la copie lit chaque échantillon de couleur à sa place. Sans lui, le bord
+    d'une couleur s'élargissait de 1,5 à 4,9 pixels et glissait de 1,2 pixel (mesuré). blend impose à la copie
     le format de la chaîne (4:2:0, 4:2:2 ou 4:4:4 en 10 bits) : FFmpeg la convertit lui-même, à
     l'aller et au retour avec la même matrice (BT.601 d'une VHS, BT.709 d'une source HD ; la
     descente en BT.709 du Full HD reste dans post_filters). Mesuré : en image entière, RVB aller
@@ -607,7 +609,7 @@ def _filtres_eq(contraste: float, saturation: float, gamma: float) -> list[str]:
         opts.append(f"v='{uv}'")
     f = ["lutyuv=" + ":".join(opts)] if opts else []
     if vives > 0:
-        f.append(f"split[{_N22}y][{_N22}c];[{_N22}c]scale=iw/2:ih/2:flags=area,format=rgb48le,"
+        f.append(f"split[{_N22}y][{_N22}c];[{_N22}c]scale=iw/2:ih/2:flags=area+full_chroma_int,format=rgb48le,"
                  + ",".join(filtres_vibrance(vives))
                  + f",scale=iw*2:ih*2:flags=bilinear[{_N22}v];[{_N22}y][{_N22}v]" + _GARDE_Y)
     return f

@@ -47,7 +47,7 @@ def test_plus_vives_passe_par_vibrance_et_garde_la_base_du_profil():
     lut = next(x for x in f if x.startswith("lutyuv="))
     assert "u='val*(4423/4096)" in lut, lut              # ×1,08 du profil, pas ×1,08 × 1,24
     bloc = f[-1]
-    assert bloc == ("split[n22viby][n22vibc];[n22vibc]scale=iw/2:ih/2:flags=area,format=rgb48le,"
+    assert bloc == ("split[n22viby][n22vibc];[n22vibc]scale=iw/2:ih/2:flags=area+full_chroma_int,format=rgb48le,"
                     "huesaturation=saturation=-0.14:colors=r:strength=4.8:rw=0.299:gw=0.587:bw=0.114,"
                     "vibrance=intensity=0.36:alternate=1:rlum=0.299:glum=0.587:blum=0.114,"
                     "scale=iw*2:ih*2:flags=bilinear[n22vibv];[n22viby][n22vibv]" + pipeline._GARDE_Y), f
@@ -190,3 +190,30 @@ def test_l_apercu_instantane_a_la_saturation_du_film(tools, tmp_path):
            "-frames:v", "13", "-update", "1", str(vrai))
         rapide, juste = _satavg(apercu, f"crop={w}:{h}:{w}:0,"), _satavg(vrai)
         assert abs(rapide - juste) <= 3.0, (couleurs, auto, rapide, juste)
+
+
+def _bord(src, chaine):
+    """Largeur 10 %-90 % et milieu (pixels) de la transition de U sur un bord vertical."""
+    brut = subprocess.run([FF, "-v", "error", "-i", str(src), "-vf", f"{chaine},format=yuv444p", "-frames:v", "1",
+                           "-f", "rawvideo", "-"], capture_output=True, check=True).stdout
+    u = brut[W * H:2 * W * H]
+    prof = [sum(u[y * W + x] for y in range(40, 200)) / 160 for x in range(100, 220)]
+    a, b = sum(prof[:15]) / 15, sum(prof[-15:]) / 15
+
+    def pos(f):
+        i = next(i for i, v in enumerate(prof) if (v - a) / (b - a) >= f)
+        v0, v1 = (prof[i - 1] - a) / (b - a), (prof[i] - a) / (b - a)
+        return 100 + i - 1 + (f - v0) / (v1 - v0)
+    return pos(0.9) - pos(0.1), pos(0.5)
+
+
+def test_le_bord_d_une_couleur_reste_net_et_a_sa_place(tmp_path):
+    """La couleur est avivée sur une copie à la moitié de la taille : chaque échantillon de couleur
+    doit y rester à sa place (full_chroma_int). Sans cela : bord 1,5 → 4,9 pixels, décalé de 1,2."""
+    src = tmp_path / "bord.mkv"
+    ff("-f", "lavfi", "-i", f"color=c={TERNE}:size={W}x{H}:rate=25:d=0.12,drawbox=x=163:y=0:w=157:h={H}:color={VIF}"
+       ":t=fill", "-pix_fmt", "yuv420p", "-colorspace", "bt470bg", "-c:v", "ffv1", str(src))
+    largeur0, milieu0 = _bord(src, pipeline.filter_chain(info_vhs(), reglages()))
+    for n in (1, 3):
+        largeur, milieu = _bord(src, pipeline.filter_chain(info_vhs(), reglages(couleurs=n)))
+        assert largeur <= largeur0 + 0.3 and abs(milieu - milieu0) < 0.5, (n, largeur0, milieu0, largeur, milieu)
