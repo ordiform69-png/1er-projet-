@@ -15,7 +15,7 @@ import threading
 from pathlib import Path
 
 from .probe import MediaInfo
-from .tools import AAC, _NO_WINDOW, effacer
+from .tools import AAC, _NO_WINDOW, effacer, rattacher_au_job
 from .vignettes import entree
 
 log = logging.getLogger("vhs_restore")
@@ -146,6 +146,7 @@ def _lancer(cmd: list[str]) -> subprocess.Popen:
     proc = subprocess.Popen(
         cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         creationflags=drapeaux)
+    rattacher_au_job(proc)            # Windows : meurt avec le logiciel (n°22, D1)
     _baisser(proc)
     return proc
 

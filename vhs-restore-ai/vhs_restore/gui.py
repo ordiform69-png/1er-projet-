@@ -157,7 +157,9 @@ class Worker(QThread):
                 res = self.fn(self.cancel_event, lambda f, m: self.progressed.emit(f, m))
         except CopieIncomplete as exc:
             self.copie_incomplete.emit(exc)
-        except Cancelled:
+        except Cancelled as exc:
+            # n°22, E3 : la séparation arrêtée dit ce qu'elle a effacé, ou ce qui reste
+            self.message_arret = str(exc)
             self.cancelled.emit()
         except ToolError as exc:
             self.failed.emit(str(exc))
@@ -1942,7 +1944,7 @@ class MainWindow(QMainWindow):
         self.drift_spin.setSuffix(" ms/min")
         self.drift_spin.setToolTip(
             "Si le décalage s'aggrave au fil du film. Positif : le son prend du retard "
-            "(il est accéléré, la hauteur des voix est conservée). "
+            "(il est très légèrement accéléré ; les voix ne changent pas à l'oreille). "
             "Exemple : +100 = une seconde de retard au bout de 10 minutes. "
             "0 = ne rien changer. Ce n'est pas une détection des lèvres.")
         self.mains_combo = QComboBox()
@@ -4453,6 +4455,14 @@ class MainWindow(QMainWindow):
             self.status.setText(ergonomie.expliquer(str(exc))[0])
             ergonomie.montrer_erreur(self, str(exc))
             return
+        try:
+            disque = pipeline.check_fat32(info, s, out_dir, start, length)
+        except ToolError:
+            disque = None                # clé FAT32 : l'export le dit lui-même, avant tout travail
+        if disque:
+            # n°22, E4 : format du disque illisible (lecteur réseau ?) et film de plus de 4 Go :
+            # on prévient avant des heures de travail, sans jamais refuser.
+            QMessageBox.information(self, "Disque de sortie", ergonomie.insecables(disque))
         self._noter_reprise()
         ligne = self._ligne_reprise()
         texte = f"Restauration vers {out.name}…"
@@ -4811,7 +4821,8 @@ class MainWindow(QMainWindow):
         elif job == "dossier":
             texte = "Arrêté. Les originaux n'ont pas été modifiés ; les fichiers déjà terminés restent."
         elif job in ("vides", "vides_copie", "separation", "partage"):
-            texte = "Arrêté. Votre film n'a pas été modifié."
+            dit = str(getattr(self.worker, "message_arret", "") or "") if job == "separation" else ""
+            texte = ergonomie.insecables(dit) if dit else "Arrêté. Votre film n'a pas été modifié."
         elif job == "nommer":
             texte = "Arrêté. Le nom n'a pas changé."
         elif job == "installation":

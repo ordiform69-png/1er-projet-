@@ -13,7 +13,7 @@ from pathlib import Path
 
 from .dvd import input_args
 from .probe import MediaInfo
-from .tools import _NO_WINDOW, ff_input
+from .tools import _NO_WINDOW, ff_input, rattacher_au_job
 
 PAS_PX = 90
 MAX_CACHE = 128
@@ -124,6 +124,7 @@ def extraire(ffmpeg: str, info: MediaInfo, instant: float, dest: Path,
             commande(ffmpeg, info, instant, dest, largeur, hauteur),
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             creationflags=_NO_WINDOW)
+        rattacher_au_job(proc)        # Windows : meurt avec le logiciel (n°22, D1)
     except OSError:
         return False
     with _VERROU:

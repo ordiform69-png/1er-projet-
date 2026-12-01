@@ -27,7 +27,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from queue import Empty, Queue
 
-from .tools import _NO_WINDOW
+from .tools import _NO_WINDOW, rattacher_au_job
 
 log = logging.getLogger("vhs_restore")
 
@@ -288,6 +288,7 @@ def _lire(ffmpeg: str, entrees: list[str], budget: float | None, *,
            "-f", "rawvideo", "-"]
     proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                             stderr=subprocess.PIPE, creationflags=_NO_WINDOW)
+    rattacher_au_job(proc)            # Windows : meurt avec le logiciel (n°22, D1)
     # Un fil lit le tube : select() ne sait pas attendre un tube sous Windows.
     file: Queue = Queue()
 

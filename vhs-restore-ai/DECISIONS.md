@@ -1331,3 +1331,24 @@ Fait par les agents de Grok, vérifié et mesuré par Claude avant fusion.
   régler `SEUIL_MOMENT_PALE` et `SATHIGH_UN_CRAN` (en tête de `probe.py`) sur les vraies cassettes :
   l'utilisateur donne l'indice et le nombre de clics « Plus vives » qui lui paraissent justes.
   Vérifié à 150 % (ligne entière). Test : `test_details_du_fichier_donnent_l_indice_de_couleur`.
+
+## n°22, bot E (son et arrêts) : fusion et retouches d'écran — 1er décembre 2026
+
+- Fusion de `grok/n22-e-son-arrets` (« fusionner » de l'utilisateur ; A et B n'ont pas livré,
+  faute de crédit Cursor : ils seront relancés plus tard). Vérifié par Claude avant : code relu,
+  suite complète sur la branche (562 passés ; le test des scènes échoué par lenteur repasse seul),
+  mesures refaites : avec une dérive, son de −10 à −21 ms → ±0,3 ms par rapport à l'attendu, aperçu
+  = film à 0,3 ms (10,9 ms avant à +400 ms/min) ; 12 passages enlevés : 30 ms de trop avec l'ancien
+  code, juste avec le nouveau.
+- Choix du bot, gardé : la dérive est rééchantillonnée (`asetrate` à 48 000 × M, puis
+  `aresample`) au lieu d'`atempo`. Exact à l'échantillon ; la hauteur bouge de 2,6 cents
+  (92 ms/min) à 11,5 cents (400 ms/min), et c'est la hauteur juste d'une horloge de numérisation
+  décalée. Coût mesuré : 63 à 115 s pour une heure de son au lieu de 17 s, seulement si une dérive
+  est réglée.
+- Retouches de Claude (hors du périmètre du bot) : le message d'« Arrêter » pendant la séparation
+  remonte jusqu'à l'écran ; avant de lancer, un avertissement si le format du disque est illisible
+  et le film fait plus de 4 Go (jamais un refus) ; la bulle de « Dérive » ne promet plus que la
+  hauteur des voix est conservée ; les lancements longs restants (copie de lecture, petites images,
+  scènes, encodeur IA, téléchargement) rattachés au Job Windows. Les `subprocess.run` d'une seule
+  image (colorisation, photo) restent tels quels : quelques secondes, et l'un envoie des données
+  à FFmpeg. Tests : `tests/test_ecran_n22.py` (échouent avec l'ancien code).

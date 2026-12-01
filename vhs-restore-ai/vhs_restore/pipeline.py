@@ -57,6 +57,7 @@ from .profiles import Profile
 from .tools import AAC, CopieIncomplete, copie_annexe
 from .tools import partiel_unique, reserver_sorties
 from .tools import (_NO_WINDOW, QTGMC_SCRIPT, Cancelled, FichierOccupe, ToolError, Toolset, effacer,
+                    rattacher_au_job,
                     finaliser, run, run_capture, verifier_chemin,
                     terminate)
 from . import reprise
@@ -1869,6 +1870,7 @@ def _export_ai(info: MediaInfo, s: Settings, part: Path, tools: Toolset,
         log.info("exec: %s", subprocess.list2cmdline(enc_cmd))
         enc = subprocess.Popen(enc_cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
                                stderr=enc_log, creationflags=_NO_WINDOW)
+        rattacher_au_job(enc)             # Windows : l'encodeur meurt avec le logiciel (n°22, D1)
 
         # 3. traitement IA par paquets (limite l'espace disque utilisé)
         chunks = math.ceil(n / AI_CHUNK_FRAMES)

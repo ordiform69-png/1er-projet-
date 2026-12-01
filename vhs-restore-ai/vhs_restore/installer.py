@@ -34,7 +34,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
-from .tools import _NO_WINDOW, IS_WIN, Cancelled, ToolError, run, terminate, user_tools_dir
+from .tools import _NO_WINDOW, IS_WIN, Cancelled, ToolError, rattacher_au_job, run, terminate, user_tools_dir
 
 Progress = Callable[[float, str], None]
 
@@ -97,6 +97,7 @@ def _download_curl(curl: str, url: str, dest: Path, cancel: threading.Event | No
         dest.unlink(missing_ok=True)
         proc = subprocess.Popen([curl, *essai, *options], stdin=subprocess.DEVNULL,
                                 stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, creationflags=_NO_WINDOW)
+        rattacher_au_job(proc)        # Windows : le téléchargement s'arrête avec le logiciel
         try:
             while proc.poll() is None:
                 if cancel is not None and cancel.is_set():
