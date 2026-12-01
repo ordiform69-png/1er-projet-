@@ -1352,3 +1352,28 @@ Fait par les agents de Grok, vérifié et mesuré par Claude avant fusion.
   scènes, encodeur IA, téléchargement) rattachés au Job Windows. Les `subprocess.run` d'une seule
   image (colorisation, photo) restent tels quels : quelques secondes, et l'un envoie des données
   à FFmpeg. Tests : `tests/test_ecran_n22.py` (échouent avec l'ancien code).
+
+## n°22, bots A et B (couleurs) : A fusionné seul, B mis de côté — 1er décembre 2026
+
+- Fusion de `grok/n22-a-vibrance` seul (choix « 1 » de l'utilisateur : « Fusionner A seul, sans
+  B »). Les crans « Plus vives » (clics et conseil `couleurs_auto`) passent par `vibrance` au lieu
+  de ×1,12 sur toute la saturation : couleur terne +12 % par cran, couleur déjà vive et peau
+  environ deux fois moins, teinte de la peau à 0,2° près ; 0 cran : chaîne inchangée. Vérifié par
+  Claude avant : code relu, mesures du bot et du chef d'accord avec les siennes, suite complète sur
+  `ccr` + A (574 passés, 9 écartés ; le test des scènes échoué par lenteur repasse seul, 4 sur 4). Coût accepté : +20 à +27 % de temps d'export, seulement avec au moins un cran.
+- B (`grok/n22-b-couleur-nette`, U et V recalés sur la luminance par `guided`) **non fusionné**.
+  Mesures de Claude (720 × 576, Bien nettoyé, couleur floutée façon VHS, profils mesurés à la
+  taille de la couleur) :
+  - temps d'export +53 % (4 cœurs, au repos ; limite +30 %, rapport du bot +32 %). C'est `guided`
+    lui-même (filtre seul : 4,6 s → 8,3 s pour 20 s de film) ; un rayon ou un sous-échantillonnage
+    plus légers ne gagnent qu'environ 20 % de ce surcoût ;
+  - le gain vient surtout de `cas` (netteté du profil), appliqué ensuite à la couleur : `guided`
+    seul affine le bord de 4 à 3 points de couleur ; avec `cas`, le bord tombe à moins d'un point
+    mais laisse un dépassement de 3,4 niveaux (8 après une remise en 4:4:4 bicubique, comme chez
+    certains lecteurs) sur un pull rouge devant un mur blanc ou un anorak bleu sur la neige ;
+  - pull rouge devant la pelouse : bord élargi (4 → 6 points) ;
+  - deux tests existants échouent (`test_precision` : moyennes à 1/255 sur une mire, temps
+    +25 %). Un bornage anti-halo (`maskedclamp` sur l'érosion et la dilatation de la couleur
+    d'origine) ne corrige pas le dépassement, qui vient de `cas`.
+  À reprendre seulement avec une autre méthode (par exemple `cas` sur la luminance seule, à
+  mesurer), et si l'essai sur les vraies cassettes montre des couleurs qui bavent.
