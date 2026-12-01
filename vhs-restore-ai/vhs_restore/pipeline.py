@@ -640,6 +640,29 @@ def pre_filters(info: MediaInfo, s: Settings, origine: float | None = None) -> l
         f.append(f"hqdn3d=0:{cs:g}:0:{ct:g}")
     elif p.denoise:
         f.append("hqdn3d=" + ":".join(f"{v:g}" for v in p.denoise))
+    if p.couleur_nette:
+        # Couleurs qui ne bavent plus (n°22 B) : une VHS garde environ quatre fois moins de détail
+        # dans la couleur que dans la luminance. Après le débruitage, U et V sont recalés sur les
+        # contours de la luminance par guided (1re entrée : le guide, 2e : l'image filtrée ; les
+        # plans non filtrés sont copiés du guide, dont le plan 0 est la vraie luminance).
+        # La couleur garde sa taille (4:2:0 : moitié des lignes et des colonnes) et c'est le guide
+        # qu'on ramène à cette taille : le film redescend de toute façon en 4:2:0, et le 4:4:4
+        # coûtait près de dix fois plus (mesuré). Là où la luminance n'a pas de contour (visage
+        # sur un mur de même clarté), guided ne ferait que flouter la couleur : un masque (contours
+        # de la luminance, élargis d'environ 8 points de couleur) y garde la couleur d'origine.
+        # Un seul maillon pour la chaîne : des « ; » et des étiquettes, aucune virgule.
+        fmt = _format_10(info)
+        taille = {"yuv420p10le": "iw/2:ih/2", "yuv422p10le": "iw/2:ih"}.get(fmt, "iw:ih")
+        b = ["split=3[cnA][cnB][cnC]", "[cnC]extractplanes=y[cnY]", "[cnY]split=3[cnY0][cnY1][cnY2]",
+             f"[cnY1]scale={taille}:flags=area[cnG]", "[cnG]split=3[cnGu][cnGv][cnGm]",
+             f"[cnY0][cnGu][cnGv]mergeplanes=map1s=1:map2s=2:format={fmt}[cnI]",
+             "[cnI][cnB]guided=radius=12:eps=0.0003:mode=fast:sub=3:guidance=on:planes=6[cnF]",
+             "[cnGm]scale=iw/4:ih/4:flags=area[cnMq]", "[cnMq]sobel=scale=4:delta=-600[cnD0]",
+             "[cnD0]dilation[cnD1]", "[cnD1]dilation[cnD2]",
+             "[cnD2]scale=iw*4:ih*4:flags=bilinear[cnM]", "[cnM]split[cnMu][cnMv]",
+             f"[cnY2][cnMu][cnMv]mergeplanes=map1s=1:map2s=2:format={fmt}[cnK]",
+             "[cnA][cnF][cnK]maskedmerge=planes=6"]
+        f.append(";".join(b))
     contraste, saturation, gamma = reglages_image(s)
     f.extend(_filtres_eq(contraste, saturation, gamma))
     return _monter_precision(f, info)

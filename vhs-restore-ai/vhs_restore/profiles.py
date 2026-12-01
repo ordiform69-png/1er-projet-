@@ -50,6 +50,7 @@ class Profile:
     adeclick: bool = False
     loudnorm: bool = False
     deepfilter: bool = False          # voix, seulement si le binaire deep-filter est là
+    couleur_nette: bool = False       # couleur (U, V) recalée sur les contours de la luminance (guided)
 
 
 PROFILES: dict[str, Profile] = {p.key: p for p in (
@@ -66,14 +67,14 @@ PROFILES: dict[str, Profile] = {p.key: p for p in (
             denoise=(3.0, 5.0, 4.5, 7.0), despeckle=True,
             contrast=1.04, saturation=1.08, sharpen=0.3,
             default_resolution="source", ai_default=False,
-            afftdn_nr=10.0, adeclick=True, loudnorm=True),
+            afftdn_nr=10.0, adeclick=True, loudnorm=True, couleur_nette=True),
     Profile("maximum", "Nettoyage au plus fort",
             "Nettoyage plus fort et Full HD par défaut ; amélioration IA (Real-ESRGAN) "
             "si elle est installée. À vérifier sur l'aperçu : visages et peau.",
             denoise=(4.0, 7.0, 6.0, 10.0), despeckle=True,
             contrast=1.06, saturation=1.12, sharpen=0.45,
             default_resolution="1080", ai_default=True, denoise_hq=(11.0, 8.0, 12.0),
-            afftdn_nr=14.0, adeclick=True, loudnorm=True, deepfilter=True),
+            afftdn_nr=14.0, adeclick=True, loudnorm=True, deepfilter=True, couleur_nette=True),
 )}
 
 RESOLUTIONS = {
