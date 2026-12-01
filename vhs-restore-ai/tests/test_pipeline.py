@@ -33,8 +33,11 @@ def test_filter_order(pal):
     names = [f.split("=")[0] for f in chain.split(",")]
     # eq (8 bits) est remplacé par lutyuv en yuv420p10le ; la netteté reste en 10 bits
     # (second format) et la seule descente en 8 bits est le format=yuv420p final.
-    assert names == ["bwdif", "removegrain", "format", "hqdn3d", "lutyuv", "scale", "format",
+    # n°22 B : la couleur recalée sur la luminance (guided) est un seul maillon (« split=3… »,
+    # sans virgule), juste après le débruitage.
+    assert names == ["bwdif", "removegrain", "format", "hqdn3d", "split", "lutyuv", "scale", "format",
                      "cas", "setsar", "format"]
+    assert "guided=" in chain.split(",")[4]
     assert "parity=tff" in chain and "send_field" in chain
 
 
