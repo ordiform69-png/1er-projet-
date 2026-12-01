@@ -590,12 +590,13 @@ def _filtres_eq(contraste: float, saturation: float, gamma: float) -> list[str]:
     sur une copie à la taille de la couleur 4:2:0 (moitié en largeur et en hauteur : celle du film
     exporté), et blend reprend la luminance d'origine, intacte, avec la couleur de la copie.
     full_chroma_int : la copie lit chaque échantillon de couleur à sa place. Sans lui, le bord
-    d'une couleur s'élargissait de 1,5 à 4,9 pixels et glissait de 1,2 pixel (mesuré). blend impose à la copie
-    le format de la chaîne (4:2:0, 4:2:2 ou 4:4:4 en 10 bits) : FFmpeg la convertit lui-même, à
-    l'aller et au retour avec la même matrice (BT.601 d'une VHS, BT.709 d'une source HD ; la
-    descente en BT.709 du Full HD reste dans post_filters). Mesuré : en image entière, RVB aller
-    et retour coûtaient +23 % de temps d'export (temps processeur), et +46 % de plus en restant
-    en 4:4:4 ; ainsi, environ +7 %."""
+    d'une couleur s'élargissait de 1,5 à 4,9 pixels et glissait de 1,2 pixel (mesuré).
+    blend impose à la copie le format de la chaîne (4:2:0, 4:2:2 ou 4:4:4 en 10 bits) : FFmpeg la
+    convertit lui-même, à l'aller et au retour avec la même matrice (BT.601 d'une VHS, BT.709
+    d'une source HD ; la descente en BT.709 du Full HD reste dans post_filters).
+    Temps d'export mesuré (film entrelacé 720 × 576, 4 cœurs) : image entière en RVB, +23 % de
+    temps processeur ; copie à demi-taille, +2 à +10 % de processeur, mais +10 à +31 % de temps
+    mur sur une machine chargée (les conversions de swscale ne sont pas parallèles)."""
     vives = int(getattr(saturation, "vives", 0) or 0)
     saturation = float(getattr(saturation, "base", saturation))
     opts: list[str] = []
