@@ -46,6 +46,11 @@ def test_plus_vives_passe_par_vibrance_et_garde_la_base_du_profil():
     f = pipeline.pre_filters(info_vhs(), reglages(couleurs=2))
     lut = next(x for x in f if x.startswith("lutyuv="))
     assert "u='val*(4423/4096)" in lut, lut              # ×1,08 du profil, pas ×1,08 × 1,24
+    # n°22 A+B : chaîne combinée, la couleur nette de B (guided, un seul maillon) juste après le
+    # débruitage, puis lutyuv (base du profil), puis le bloc vibrance de A en dernier.
+    assert [x.split("=")[0].split("[")[0] for x in f] == ["removegrain", "format", "hqdn3d", "split",
+                                                           "lutyuv", "split"], f
+    assert "guided=" in f[3] and f[3].endswith("maskedmerge=planes=6"), f
     bloc = f[-1]
     assert bloc == ("split[n22viby][n22vibc];[n22vibc]scale=iw/2:ih/2:flags=area+full_chroma_int,format=rgb48le,"
                     "huesaturation=saturation=-0.14:colors=r:strength=4.8:rw=0.299:gw=0.587:bw=0.114,"
@@ -67,7 +72,17 @@ def test_le_conseil_passe_aussi_par_vibrance_plafond_trois_crans():
 
 def test_plus_pales_et_zero_cran_inchanges():
     zero = pipeline.pre_filters(info_vhs(), reglages())
+    # n°22 A+B : à 0 cran, A ne change rien ; le maillon couleur nette de B (Bien nettoyé) suit
+    # le débruitage (320 × 240 : couleur 4:2:0 en 160 × 120).
     assert zero == ["removegrain=m0=1:m1=1:m2=1", "format=yuv420p10le", "hqdn3d=3:5:4.5:7",
+                    "split=3[cnA][cnB][cnC];[cnC]extractplanes=y[cnY];[cnY]split=3[cnY0][cnY1][cnY2];"
+                    "[cnY1]scale=160:120:flags=area[cnGs];[cnGs]setsar=1[cnG];[cnG]split=3[cnGu][cnGv][cnGm];"
+                    "[cnY0]setsar=1[cnY0s];[cnY0s][cnGu][cnGv]mergeplanes=map1s=1:map2s=2:format=yuv420p10le[cnI];"
+                    "[cnI][cnB]guided=radius=12:eps=0.0003:mode=fast:sub=3:guidance=on:planes=6[cnF];"
+                    "[cnGm]scale=iw/4:ih/4:flags=area[cnMq];[cnMq]sobel=scale=4:delta=-600[cnD0];"
+                    "[cnD0]dilation[cnD1];[cnD1]dilation[cnD2];[cnD2]scale=160:120:flags=bilinear[cnMs];[cnMs]setsar=1[cnM];"
+                    "[cnM]split[cnMu][cnMv];[cnY2]setsar=1[cnY2s];[cnY2s][cnMu][cnMv]mergeplanes=map1s=1:map2s=2:format=yuv420p10le[cnK];"
+                    "[cnA][cnF][cnK]maskedmerge=planes=6",
                     "lutyuv=y='val*(4259/4096)+(-6.5)*(1023/255)'"
                     ":u='val*(4423/4096)+(-11.5)*(1023/255)':v='val*(4423/4096)+(-11.5)*(1023/255)'"]
     pales = ",".join(pipeline.pre_filters(info_vhs(), reglages(couleurs=-2)))
