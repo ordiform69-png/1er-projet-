@@ -38,8 +38,10 @@ def test_sans_reglage_la_chaine_ne_change_pas():
 def test_chaque_cran_va_dans_la_chaine():
     f = pipeline.pre_filters(info_video(), reglages(lumiere=2, contraste=-1, couleurs=3, teinte=2))
     lut = next(x for x in f if x.startswith("lutyuv="))
-    # gamma 1,2 → exposant 1/1,2 ; contraste 0,9776 dans la courbe ; saturation 1,4688 → 6016/4096.
-    assert "0.9776" in lut and "0.83333333" in lut and "6016/4096" in lut, lut
+    # gamma 1,2 → exposant 1/1,2 ; contraste 0,9776 dans la courbe ; saturation du profil 1,08 →
+    # 4423/4096, puis les 3 crans « Plus vives » par vibrance (n°22 A : plus de ×1,12 par cran).
+    assert "0.9776" in lut and "0.83333333" in lut and "4423/4096" in lut, lut
+    assert "vibrance=intensity=0.54:alternate=1:rlum=0.299:glum=0.587:blum=0.114" in ",".join(f), f
     mix = next(x for x in f if x.startswith("colorchannelmixer"))
     assert "rr=1.0600" in mix and "bb=0.9400" in mix, mix
     # bornes : jamais plus de trois crans, quoi qu'on demande
