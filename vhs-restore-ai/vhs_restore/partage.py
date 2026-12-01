@@ -298,6 +298,10 @@ def separer(ffmpeg: str, src: Path, films: list[tuple[float, float | None]], nom
                     raise
             sortis.append(dst)
             faits += longueur
+        # « Arrêter » pendant le dernier film, sur un PC rapide : FFmpeg a souvent fini avant de
+        # l'avoir vu. Le père a demandé l'arrêt avant la fin annoncée : on le respecte quand même.
+        if cancel is not None and cancel.is_set():
+            raise Cancelled()
     except Cancelled:
         # n°22, E3 : « Arrêter » efface les films déjà écrits par CETTE séparation. Avant, le
         # premier restait sur le disque et l'écran disait « Votre film n'a pas été modifié ».

@@ -196,6 +196,22 @@ def test_arreter_au_troisieme_film_efface_les_deux_premiers(tools, tmp_path):
     assert src.is_file()
 
 
+def test_arreter_pendant_le_dernier_film_meme_si_ffmpeg_a_fini(tools, tmp_path, monkeypatch):
+    """PC rapide : FFmpeg termine le dernier film avant d'avoir vu « Arrêter ». La séparation doit
+    quand même s'arrêter et tout effacer (avant : elle rendait les films, une fois sur deux ici,
+    toujours sur le PC de l'utilisateur)."""
+    from vhs_restore import partage
+    vrai_run = partage.run
+    # FFmpeg ne voit jamais l'arrêt : c'est exactement ce qui arrive quand il a déjà fini
+    monkeypatch.setattr(partage, "run", lambda cmd, cancel=None, **k: vrai_run(cmd, cancel=None, **k))
+    src = _cassette(tmp_path)
+    dossier = tmp_path / "sorties"
+    dossier.mkdir()
+    message = _separer_puis_arreter(tools, src, dossier, [(0.0, 2.0), (2.0, 14.0)], ["Noël 1988", "Vacances"], 2)
+    assert list(dossier.iterdir()) == []
+    assert message == "Arrêté. Votre film n'a pas été modifié, et aucun film séparé n'a été gardé."
+
+
 def test_arreter_dit_exactement_le_film_qui_reste(tools, tmp_path, monkeypatch):
     """Un film séparé ouvert dans un lecteur ne peut pas être effacé (Windows) : la phrase le nomme."""
     from vhs_restore import partage

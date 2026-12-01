@@ -1377,3 +1377,16 @@ Fait par les agents de Grok, vérifié et mesuré par Claude avant fusion.
     d'origine) ne corrige pas le dépassement, qui vient de `cas`.
   À reprendre seulement avec une autre méthode (par exemple `cas` sur la luminance seule, à
   mesurer), et si l'essai sur les vraies cassettes montre des couleurs qui bavent.
+
+## Fabrication sur le PC : deux tests qui ne passaient que sur les machines de GitHub — 1er décembre 2026
+
+- `fabriquer_exe.bat` lancé par l'utilisateur, deux arrêts successifs :
+  - test du chemin trop long : il créait un dossier de plus de 247 caractères, ce que Windows
+    refuse sans les chemins longs (réglage par défaut d'un PC). Dossier de 243 caractères, film de
+    254 : le logiciel doit toujours refuser (dès 250). Le test repère toujours l'ancien défaut D7 ;
+  - « Arrêter » pendant le dernier film d'une séparation : sur un PC rapide, FFmpeg avait fini
+    avant de voir l'arrêt, et les films restaient (les tests « Arrêter » de la n°22, instables
+    ici une fois sur deux, échouaient à coup sûr chez l'utilisateur). **Défaut du logiciel**, pas
+    du test : l'arrêt demandé avant la fin est maintenant respecté après le dernier film (films
+    effacés, même phrase). Test qui reproduit la course à chaque fois :
+    `test_arreter_pendant_le_dernier_film_meme_si_ffmpeg_a_fini` (échoue avec l'ancien code).
