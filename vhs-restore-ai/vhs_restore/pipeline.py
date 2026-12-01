@@ -651,16 +651,22 @@ def pre_filters(info: MediaInfo, s: Settings, origine: float | None = None) -> l
         # sur un mur de même clarté), guided ne ferait que flouter la couleur : un masque (contours
         # de la luminance, élargis d'environ 8 points de couleur) y garde la couleur d'origine.
         # Un seul maillon pour la chaîne : des « ; » et des étiquettes, aucune virgule.
+        # Tailles écrites en clair (image recadrée paire) : le masque passe par le quart de la
+        # taille et doit revenir exactement à celle de la couleur. mergeplanes exige aussi le même
+        # rapport de pixel à chaque entrée (setsar=1) ; maskedmerge rend celui de l'image d'origine.
         fmt = _format_10(info)
-        taille = {"yuv420p10le": "iw/2:ih/2", "yuv422p10le": "iw/2:ih"}.get(fmt, "iw:ih")
+        w, h = info.width // 2 * 2, info.height // 2 * 2
+        cw, ch = {"yuv420p10le": (w // 2, h // 2), "yuv422p10le": (w // 2, h)}.get(fmt, (w, h))
         b = ["split=3[cnA][cnB][cnC]", "[cnC]extractplanes=y[cnY]", "[cnY]split=3[cnY0][cnY1][cnY2]",
-             f"[cnY1]scale={taille}:flags=area[cnG]", "[cnG]split=3[cnGu][cnGv][cnGm]",
-             f"[cnY0][cnGu][cnGv]mergeplanes=map1s=1:map2s=2:format={fmt}[cnI]",
+             f"[cnY1]scale={cw}:{ch}:flags=area[cnGs]", "[cnGs]setsar=1[cnG]", "[cnG]split=3[cnGu][cnGv][cnGm]",
+             "[cnY0]setsar=1[cnY0s]",
+             f"[cnY0s][cnGu][cnGv]mergeplanes=map1s=1:map2s=2:format={fmt}[cnI]",
              "[cnI][cnB]guided=radius=12:eps=0.0003:mode=fast:sub=3:guidance=on:planes=6[cnF]",
              "[cnGm]scale=iw/4:ih/4:flags=area[cnMq]", "[cnMq]sobel=scale=4:delta=-600[cnD0]",
              "[cnD0]dilation[cnD1]", "[cnD1]dilation[cnD2]",
-             "[cnD2]scale=iw*4:ih*4:flags=bilinear[cnM]", "[cnM]split[cnMu][cnMv]",
-             f"[cnY2][cnMu][cnMv]mergeplanes=map1s=1:map2s=2:format={fmt}[cnK]",
+             f"[cnD2]scale={cw}:{ch}:flags=bilinear[cnMs]", "[cnMs]setsar=1[cnM]", "[cnM]split[cnMu][cnMv]",
+             "[cnY2]setsar=1[cnY2s]",
+             f"[cnY2s][cnMu][cnMv]mergeplanes=map1s=1:map2s=2:format={fmt}[cnK]",
              "[cnA][cnF][cnK]maskedmerge=planes=6"]
         f.append(";".join(b))
     contraste, saturation, gamma = reglages_image(s)
