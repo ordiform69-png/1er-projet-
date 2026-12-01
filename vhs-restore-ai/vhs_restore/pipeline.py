@@ -510,6 +510,50 @@ def cran(v) -> int:
     return max(-CRANS, min(CRANS, int(v or 0)))
 
 
+# n°22 A : les crans « Plus vives » (clics et conseil ``couleurs_auto``) passent par le filtre
+# vibrance au lieu de multiplier toute la saturation par 1,12. vibrance avive d'autant moins un
+# pixel que l'écart max − min de ses trois couleurs est grand : les couleurs ternes surtout
+# (alternate=1 ; sans lui, vibrance avive au contraire les couleurs déjà vives). Seule, elle
+# avivait encore la peau de 0,8 fois la couleur terne (la peau est à mi-chemin) : huesaturation
+# retire d'abord un peu de saturation aux tons où le rouge domine, d'autant plus qu'il domine
+# (visages, briques, bois). Mesures (scène de la pièce, tests/test_vibrance.py), par cran :
+# terne +12 %, bleu vif +5 %, peau +5 %, teinte de la peau à 0,2° près.
+VIBRANCE_CRAN = 0.18                  # intensité de vibrance par cran « Plus vives »
+PEAU_CRAN, PEAU_FORCE = 0.07, 4.8     # saturation retirée aux tons rouges par cran ; force du choix
+_LUMA_601 = (0.299, 0.587, 0.114)     # VHS : BT.601, comme la conversion YUV <-> RVB autour
+
+
+def filtres_vibrance(crans: int) -> list[str]:
+    """Filtres RVB (à poser sur du rgb48le) de ``crans`` crans « Plus vives ». Vide à 0 ou moins.
+
+    Le film (_filtres_eq) et l'aperçu instantané (lumiere.filtres_utilisateur) en ont la même liste."""
+    n = cran(crans)
+    if n <= 0:
+        return []
+    r, g, b = _LUMA_601
+    return [f"huesaturation=saturation={-PEAU_CRAN * n:.4g}:colors=r:strength={PEAU_FORCE:g}"
+            f":rw={r:g}:gw={g:g}:bw={b:g}",
+            f"vibrance=intensity={VIBRANCE_CRAN * n:.4g}:alternate=1:rlum={r:g}:glum={g:g}:blum={b:g}"]
+
+
+_N22 = "n22vib"                       # étiquettes du graphe (uniques : la chaîne va aussi dans -filter_complex)
+# blend : luminance de la 1re entrée (opacité 1), couleur de la 2e (opacité 0) : deux copies, sans calcul
+_GARDE_Y = ("blend=c0_mode=normal:c0_opacity=1:c1_mode=normal:c1_opacity=0"
+            ":c2_mode=normal:c2_opacity=0:c3_mode=normal:c3_opacity=1")
+
+
+class Saturation(float):
+    """Saturation de reglages_image. Sa valeur reste le facteur d'avant la n°22 (profil × (1 + 12 %
+    par cran)) pour les appels qui ne connaissent qu'un facteur (photo.py). Le film, lui, applique
+    ``base`` (le profil et les crans « Plus pâles ») et passe les ``vives`` crans « Plus vives »
+    par vibrance (_filtres_eq)."""
+
+    def __new__(cls, base: float, vives: int = 0):
+        obj = super().__new__(cls, base * (1 + PAS_COULEURS * vives))
+        obj.base, obj.vives = float(base), int(vives)
+        return obj
+
+
 def crans_couleurs(s: Settings) -> int:
     """Clics « Plus vives » / « Plus pâles » plus le conseil, plafonnés à ±3 crans.
 
@@ -521,11 +565,12 @@ def crans_couleurs(s: Settings) -> int:
 def reglages_image(s: Settings) -> tuple[float, float, float]:
     """(contraste, saturation, gamma) : le profil, puis les réglages de l'utilisateur (−3 à +3).
 
-    La saturation compte les clics et le conseil ensemble. Un cran = +12 % (PAS_COULEURS).
-    Plafond total : +3 crans."""
+    La saturation compte les clics et le conseil ensemble, plafonnés à +3 crans. « Plus pâles » :
+    −12 % par cran (PAS_COULEURS) ; « Plus vives » : vibrance (voir Saturation et _filtres_eq)."""
     p = s.profile
+    n = crans_couleurs(s)
     return (p.contrast * (1 + PAS_CONTRASTE * cran(s.contraste)),
-            p.saturation * (1 + PAS_COULEURS * crans_couleurs(s)),
+            Saturation(p.saturation * (1 + PAS_COULEURS * min(0, n)), max(0, n)),
             1 + PAS_LUMIERE * cran(s.lumiere))
 
 
@@ -573,9 +618,23 @@ def _expr_gamma(contrast: float, gamma: float) -> str:
 
 
 def _filtres_eq(contraste: float, saturation: float, gamma: float) -> list[str]:
-    """Remplace eq=contrast:saturation[:gamma]. Liste vide si rien ne change."""
-    if abs(contraste - 1) <= 1e-6 and abs(saturation - 1) <= 1e-6 and abs(gamma - 1) <= 1e-6:
-        return []
+    """Remplace eq=contrast:saturation[:gamma]. Liste vide si rien ne change.
+
+    Crans « Plus vives » (``saturation`` venue de reglages_image) : lutyuv n'applique que la base,
+    puis vibrance en RVB 16 bits (rgb48le, jamais de 8 bits ici). vibrance et huesaturation gardent
+    la luminance (lerp autour de la luma BT.601) : seule la couleur change. Elles travaillent donc
+    sur une copie à la taille de la couleur 4:2:0 (moitié en largeur et en hauteur : celle du film
+    exporté), et blend reprend la luminance d'origine, intacte, avec la couleur de la copie.
+    full_chroma_int : la copie lit chaque échantillon de couleur à sa place. Sans lui, le bord
+    d'une couleur s'élargissait de 1,5 à 4,9 pixels et glissait de 1,2 pixel (mesuré).
+    blend impose à la copie le format de la chaîne (4:2:0, 4:2:2 ou 4:4:4 en 10 bits) : FFmpeg la
+    convertit lui-même, à l'aller et au retour avec la même matrice (BT.601 d'une VHS, BT.709
+    d'une source HD ; la descente en BT.709 du Full HD reste dans post_filters).
+    Temps d'export mesuré (film entrelacé 720 × 576, 4 cœurs) : image entière en RVB, +23 % de
+    temps processeur ; copie à demi-taille, +2 à +10 % de processeur, mais +10 à +31 % de temps
+    mur sur une machine chargée (les conversions de swscale ne sont pas parallèles)."""
+    vives = int(getattr(saturation, "vives", 0) or 0)
+    saturation = float(getattr(saturation, "base", saturation))
     opts: list[str] = []
     if abs(gamma - 1) > 1e-6:
         opts.append(f"y='{_expr_gamma(contraste, gamma)}'")
@@ -585,7 +644,12 @@ def _filtres_eq(contraste: float, saturation: float, gamma: float) -> list[str]:
         uv = _expr_lineaire(saturation)
         opts.append(f"u='{uv}'")
         opts.append(f"v='{uv}'")
-    return ["lutyuv=" + ":".join(opts)]
+    f = ["lutyuv=" + ":".join(opts)] if opts else []
+    if vives > 0:
+        f.append(f"split[{_N22}y][{_N22}c];[{_N22}c]scale=iw/2:ih/2:flags=area+full_chroma_int,format=rgb48le,"
+                 + ",".join(filtres_vibrance(vives))
+                 + f",scale=iw*2:ih*2:flags=bilinear[{_N22}v];[{_N22}y][{_N22}v]" + _GARDE_Y)
+    return f
 
 
 # colorlevels, colorchannelmixer : calcul RVB. colorlevels en 10 bits est faux sur
