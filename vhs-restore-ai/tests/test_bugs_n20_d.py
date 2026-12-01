@@ -34,9 +34,13 @@ def test_verrou_reserve_orphelin_ne_bloque_pas_le_nom(tmp_path):
 def test_verifier_chemin_annonce_la_longueur_reelle(tmp_path, monkeypatch):
     """Windows : on refuse dès 250 caractères. Le nombre annoncé doit être celui du chemin résolu."""
     monkeypatch.setattr(tools_mod, "IS_WIN", True)
+    # Un dossier de 243 caractères, donc un film de 254 : dans la zone où le logiciel refuse déjà
+    # (250) et où Windows sait encore créer le dossier. Sans les chemins longs (réglage par défaut
+    # d'un PC, pas des machines de GitHub), Windows ne crée aucun dossier de plus de 247 caractères.
+    cible = 243
     long = tmp_path
-    while len(str(long / "sortie.mp4")) < 260:
-        long = long / ("dossier" * 8)
+    while len(str(long)) < cible:
+        long = long / ("d" * min(max(cible - len(str(long)) - 1, 1), 50))
     long.mkdir(parents=True)
     monkeypatch.chdir(long)
     rel = Path("sortie.mp4")
