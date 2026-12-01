@@ -17,7 +17,8 @@
 | `e7f577f` | fusion `--no-ff` de A (7f74fdc, 48353e5, 08754a5, b556d4d) |
 | `baaf0b2` | fusion `--no-ff` de B (30d78b8, cf37655, 5c0158b, 23326bb) |
 | `ac4c6aa` | test_vibrance : assertions exactes sur la chaîne combinée A+B (raison dans le message) |
-| rapport | ce fichier, puis un commit qui inscrit la tête finale |
+| `dbaf86c` | ce rapport |
+| dernier commit | inscription de la tête ci-dessous (ne change que ce fichier) |
 
 ## 2. Conflits
 
@@ -128,4 +129,4 @@ Déjà fusionné par Claude dans la base (`aecc196`, puis `d38e33f`). Seule rema
 
 ## Tête finale
 
-(inscrite par le dernier commit)
+Tête du code et du rapport : **`dbaf86c`**. Seul le commit qui inscrit cette ligne la suit, et il ne touche que ce fichier ; c'est la tête finale de `grok/n22-integration` (`git log -1 origin/grok/n22-integration`).
