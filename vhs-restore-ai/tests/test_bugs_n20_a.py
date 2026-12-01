@@ -1,4 +1,4 @@
-"""Bugs n°20, agent A : son et image sur la durée. Rien n'est corrigé.
+"""Bugs n°20, agent A : son et image sur la durée. Collage des passages corrigé en n°22 (E2).
 
 Chaque test décrit le comportement attendu. Il échoue tant que le bug est là
 (`xfail` strict). Les films sont générés ici, jamais commités.
@@ -56,12 +56,15 @@ def _reglages(profil="fidele"):
                              scan="progressive")
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "Collage des passages gardés : le son prend environ 3 ms de retard à chaque "
-    "raccord (AAC copié). Après 12 coupes, le dernier bip a 30 ms de plus de retard "
-    "que le premier."))
 def test_passages_gardes_le_son_ne_derive_pas(tmp_path, tools):
-    src = _film_bips(tmp_path, 12, "source.mp4")
+    """Corrigé en n°22 (E2) : le son des morceaux est recollé en un seul AAC.
+
+    Le film avait un bip toutes les 10 s : avec 12 passages d'une seconde, deux bips
+    seulement, et le test échouait sur leur nombre, pas sur le retard. Ici, un bip par seconde."""
+    src = tmp_path / "source.mp4"
+    ff("-f", "lavfi", "-i", "color=c=black:s=320x240:r=25:d=12",
+       "-f", "lavfi", "-i", "aevalsrc=0.8*sin(2*PI*1000*t)*lt(mod(t\\,1)\\,0.02):s=48000:d=12",
+       "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "pcm_s16le", str(src))
     info = dataclasses.replace(analyze(src, tools), scan="progressive")
     out = tmp_path / "coupes.mp4"
     pipeline.export(info, _reglages(), out, tools, passages=[(i, i + 1) for i in range(12)])

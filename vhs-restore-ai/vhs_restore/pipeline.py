@@ -197,7 +197,7 @@ def _tempo_factor(info: MediaInfo, s: Settings, *, drift: bool) -> float:
     return f
 
 
-def _atempo_chain(factor: float) -> list[str]:
+def _atempo_chain(factor: float, frequence: int = 0) -> list[str]:
     # 1e-7 (n°20, A3) : avec 1e-4, une dérive de moins de 6 ms par minute était ignorée
     # (5 ms/min laissaient 0,9 s de décalage à la fin d'un film de 3 h).
     if abs(factor - 1.0) < 1e-7:
@@ -210,13 +210,48 @@ def _atempo_chain(factor: float) -> list[str]:
         chain.append("atempo=0.5")
         f /= 0.5
     chain.append(f"atempo={f:.6f}")
+    if frequence > 0:
+        # n°22, E1 : chaque atempo avance le son d'une demi-fenêtre (fenêtre = puissance de 2
+        # au-dessus de fréquence / 24 : 1 024 échantillons à 32 000, 44 100 et 48 000 Hz, soit
+        # 21 ms à 48 000 Hz ; mesuré). On retarde son entrée d'autant. aecho (entrée coupée,
+        # écho seul, sans perte) décale les ÉCHANTILLONS sans toucher à l'horloge : adelay,
+        # lui, perd des échantillons après un recalage (asetpts) et casse l'horloge d'un son
+        # lu après un saut (-ss), donc celle de l'aperçu et des passages gardés.
+        fenetre = 1 << max(0, math.ceil(math.log2(max(1.0, frequence / 24))))
+        retard = (fenetre // 2 + 0.5) * 1000 / frequence     # aecho tronque : + ½ échantillon
+        compense = f"aecho=in_gain=0:out_gain=1:delays={retard:.6f}:decays=1"
+        chain = [x for etage in chain for x in (compense, etage)]
     return chain
 
 
 def _atempo_filters(info: MediaInfo, s: Settings, *, drift: bool = True) -> list[str]:
+    """Vitesse du son : la dérive par rééchantillonnage, la cadence de pellicule par atempo.
+
+    n°22, E1 : la dérive passait par atempo, qui avance le son de 21 ms (à 48 000 Hz) et
+    déplace chaque attaque de quelques ms selon la fenêtre (mesuré sur le film à repères :
+    bip de 10 à 21 ms trop tôt). Une dérive est une horloge du son un peu rapide ou lente :
+    on la corrige comme telle, en changeant la cadence des échantillons (asetrate) puis en
+    revenant à la fréquence d'origine (aresample). Exact à l'échantillon, sans avance ;
+    la hauteur du son suit, de 2,6 cents à ±92 ms/min et 11,5 cents à ±400 ms/min, sous le
+    seuil d'écoute (environ 5 cents), et c'est la hauteur juste si la bande défilait mal.
+    asetrate ne prend qu'un entier : on travaille à fréquence × M (M de 8 à 32, celui qui
+    tombe le plus juste), soit moins d'un millionième d'erreur (moins de 11 ms sur 3 h)."""
     if not info.has_audio:
         return []
-    return _atempo_chain(_tempo_factor(info, s, drift=drift))
+    total = _tempo_factor(info, s, drift=drift)
+    if abs(total - 1.0) < 1e-7:
+        return []
+    # Fréquence connue en tête : DeepFilterNet rend du 48 000 Hz, quelle que soit la source.
+    frequence = int(getattr(info, "audio_rate", 0) or 0) or 48000
+    chain = [f"aresample={frequence}"]
+    cadence = _tempo_factor(info, s, drift=False)          # pellicule re-cadencée : atempo
+    derive = total / cadence
+    if abs(derive - 1.0) >= 1e-7:
+        m = min(range(8, 33), key=lambda k: (abs(round(frequence * k * derive) / (frequence * k) - derive), k))
+        chain += [f"aresample={frequence * m}", f"asetrate={round(frequence * m * derive)}",
+                  f"aresample={frequence}"]
+    chain += _atempo_chain(cadence, frequence)
+    return chain
 
 
 def _ff_filter_path(path: str) -> str:
@@ -961,15 +996,30 @@ def systeme_de_fichiers(path: Path) -> str:
 
 
 def check_fat32(info: MediaInfo, s: Settings, out_dir: Path, start: float | None = None,
-                duration: float | None = None) -> None:
+                duration: float | None = None) -> str | None:
     """Clé USB ou carte SD en FAT32 : un fichier ne peut pas y dépasser 4 Go. On le dit avant
-    des heures de travail (taille estimée sans la marge de prudence)."""
+    des heures de travail (taille estimée sans la marge de prudence).
+
+    n°22, E4 : disque dont on ne lit pas le format (lecteur réseau, le plus souvent en NTFS) :
+    un avertissement, jamais un refus. Renvoyé (et journalisé) ; None si rien à dire."""
     final, _ = disk_needs(info, s, start, duration)
-    if final / 1.5 > 3.6 * GB and systeme_de_fichiers(out_dir).upper().startswith("FAT"):
+    if final / 1.5 <= 3.6 * GB:
+        return None
+    format_disque = systeme_de_fichiers(out_dir).upper()
+    taille = f"{final / 1.5 / GB:.1f}".replace(".", ",")
+    if format_disque.startswith("FAT"):
         raise ToolError(f"Le dossier de sortie est sur une clé USB ou une carte au format FAT32, qui n'accepte "
                         f"pas de fichier de plus de 4 Go ; le film restauré devrait faire environ "
-                        f"{final / 1.5 / GB:.1f} Go".replace(".", ",") + ". Choisissez un dossier sur l'ordinateur (par exemple "
+                        f"{taille} Go. Choisissez un dossier sur l'ordinateur (par exemple "
                         "« Vidéos ») avec « Dossier de sortie », puis recommencez.")
+    if format_disque:
+        return None
+    avertissement = (f"Le film restauré devrait faire environ {taille} Go. Le format du disque de sortie "
+                     "n'a pas pu être lu (lecteur réseau ?). S'il s'agit d'une clé USB ou d'une carte au "
+                     "format FAT32, un fichier de plus de 4 Go n'y tient pas : choisissez alors un dossier "
+                     "sur l'ordinateur. Sur un disque réseau ou NTFS, il n'y a rien à faire.")
+    log.warning(avertissement)
+    return avertissement
 
 
 def output_base(info: MediaInfo, s: Settings) -> str:
@@ -1365,12 +1415,23 @@ def _concat_sans_recompression(tools: Toolset, morceaux: list[Path], dest: Path,
     for morceau in morceaux:
         nom = morceau.resolve().as_posix().replace("'", "'\\''")
         lignes.append(f"file '{nom}'")
+        r = run_capture([tools.ffprobe.path, "-v", "error", "-select_streams", "v:0",
+                         "-show_entries", "stream=start_time,duration", "-of", "csv=p=0", str(morceau)])
+        debut_image, duree_image = (r.stdout.strip().split(",") + ["", ""])[:2]
         # Le premier paquet AAC est un délai d'encodeur à temps négatif. Sans inpoint,
         # l'assemblage le ramène à zéro et retarde l'image d'une trame (21 ms).
-        lignes.append("inpoint 0.000000")
-        r = run_capture([tools.ffprobe.path, "-v", "error", "-select_streams", "v:0",
-                         "-show_entries", "stream=duration", "-of", "csv=p=0", str(morceau)])
-        lignes.append(f"duration {float(r.stdout.strip()):.9f}")
+        inpoint = 0.0
+        if sans_audio:
+            # n°22, E2 : image seule (le son est recollé à part, _assembler_parties). Un morceau
+            # pris au début du fichier peut commencer son image à 0,04 s (images B) : sans ce
+            # point d'entrée, l'image de ce morceau et celle des suivants se chevauchaient de
+            # deux images, et tout ce qui suit le premier raccord arrivait 40 ms trop tôt.
+            try:
+                inpoint = max(0.0, float(debut_image))
+            except ValueError:
+                inpoint = 0.0
+        lignes.append(f"inpoint {inpoint:.6f}")
+        lignes.append(f"duration {float(duree_image):.9f}")
     liste.write_text("\n".join(lignes) + "\n", encoding="utf-8")
     cmd = [tools.ffmpeg.path, "-hide_banner", "-nostdin", "-y", "-loglevel", "error",
            "-f", "concat", "-safe", "0", "-i", str(liste), "-c", "copy"]
@@ -1469,7 +1530,11 @@ def _export_morceaux(info: MediaInfo, s: Settings, out_path: Path, tools: Toolse
             faits += duree
         if progress:
             progress(0.98, "Assemblage des morceaux…")
-        _concat_sans_recompression(tools, fichiers, part, cancel)
+        # n°22, E2 : collés avec le son AAC copié, chaque raccord ajoutait environ 2,7 ms de son
+        # (la demi-trame AAC que le conteneur ne saute pas) : 12 coupes, dernier bip 32 ms trop
+        # tard, compté en échantillons comme un lecteur le joue. Comme pour les parties : image
+        # copiée, son de chaque morceau coupé à la durée de son image, un seul AAC.
+        _assembler_parties(tools, fichiers, part, cancel)
         finaliser(part, out_path)           # lecteur vidéo qui garde le fichier : réessai, rien de perdu
         with copie_annexe(out_path, "La copie du son"):
             _write_audio_copy(out_path, info, s, tools, cancel, progress)

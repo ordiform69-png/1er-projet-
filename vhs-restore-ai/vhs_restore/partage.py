@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import datetime
 import json
+import logging
 import os
 import re
 import shutil
@@ -35,6 +36,7 @@ from .tools import (AAC, Cancelled, FichierOccupe, ToolError, effacer, finaliser
                     run, run_capture, verifier_chemin)
 
 Progress = Callable[[float, str], None]
+log = logging.getLogger(__name__)
 
 FAT32_MAX = 3.6e9                 # octets : marge sous les 4 Go d'un fichier sur une clé FAT32
 FILM_MIN = 20.0                   # secondes : un morceau plus court n'est pas un « film »
@@ -252,7 +254,8 @@ def separer(ffmpeg: str, src: Path, films: list[tuple[float, float | None]], nom
             avec_son: bool, *, dossier: Path | None = None, cancel: threading.Event | None = None,
             progress: Progress | None = None, duree: float = 0.0) -> list[Path]:
     """Un fichier par morceau, à côté du film (ou dans `dossier`), avec son titre dans le fichier.
-    L'original reste entier."""
+    L'original reste entier. Arrêtée en route, la séparation efface les films qu'elle a déjà
+    écrits ; Cancelled porte la phrase qui dit ce qui reste (un film ouvert ailleurs)."""
     src = Path(src)
     d = Path(dossier) if dossier else src.parent
     if len(noms) != len(films):
@@ -263,40 +266,63 @@ def separer(ffmpeg: str, src: Path, films: list[tuple[float, float | None]], nom
     vides.verifier_place(d / "film.mp4", max(longueurs, default=0.0))   # clé FAT32 : le plus long film
     verifier_place(d, total * 10e6 / 8 * 1.1)                           # et tous les films ensemble
     faits, sortis = 0.0, []
-    for i, ((a, b), nom, longueur) in enumerate(zip(films, noms, longueurs), start=1):
-        if cancel is not None and cancel.is_set():
-            raise Cancelled()
-        propre = nom_de_fichier(nom) or f"{src.stem} - film {i}"
-        voulu = d / f"{propre}.mp4"
-        verifier_chemin(voulu)
+    try:
+        for i, ((a, b), nom, longueur) in enumerate(zip(films, noms, longueurs), start=1):
+            if cancel is not None and cancel.is_set():
+                raise Cancelled()
+            propre = nom_de_fichier(nom) or f"{src.stem} - film {i}"
+            voulu = d / f"{propre}.mp4"
+            verifier_chemin(voulu)
 
-        def sous(f: float, m: str, faits=faits, longueur=longueur, i=i) -> None:
-            if progress:
-                progress(min(0.99, (faits + f * longueur) / total), f"Film {i} sur {len(films)} — {m}")
-        with reserver_sorties(voulu, lambda p: []) as dst:
-            partiel = partiel_unique(dst)
-            cmd = [ffmpeg, "-hide_banner", "-nostdin", "-y", "-loglevel", "warning", "-progress", "pipe:1",
-                   "-nostats", "-ss", f"{a:.3f}", "-i", str(src)]
-            if b is not None:
-                cmd += ["-t", f"{b - a:.3f}"]
-            cmd += ["-map", "0:v:0", "-c:v", "libx264", "-preset", "medium", "-crf", "16", "-pix_fmt", "yuv420p"]
-            if avec_son:
-                cmd += ["-map", "0:a:0", *AAC, "-b:a", "192k"]
-            cmd += ["-metadata", f"title={nom.strip() or propre}", "-movflags", "+faststart", "-f", "mp4",
-                    str(partiel)]
-            try:
-                run(cmd, cancel=cancel, on_line=_suivi(longueur, lambda f, m: sous(f, m), "Copie…"),
-                    what="FFmpeg (séparer les films)")
-                finaliser(partiel, dst)
-            except BaseException as exc:
-                if not isinstance(exc, FichierOccupe):
-                    effacer(partiel)
-                raise
-        sortis.append(dst)
-        faits += longueur
+            def sous(f: float, m: str, faits=faits, longueur=longueur, i=i) -> None:
+                if progress:
+                    progress(min(0.99, (faits + f * longueur) / total), f"Film {i} sur {len(films)} — {m}")
+            with reserver_sorties(voulu, lambda p: []) as dst:
+                partiel = partiel_unique(dst)
+                cmd = [ffmpeg, "-hide_banner", "-nostdin", "-y", "-loglevel", "warning", "-progress", "pipe:1",
+                       "-nostats", "-ss", f"{a:.3f}", "-i", str(src)]
+                if b is not None:
+                    cmd += ["-t", f"{b - a:.3f}"]
+                cmd += ["-map", "0:v:0", "-c:v", "libx264", "-preset", "medium", "-crf", "16", "-pix_fmt", "yuv420p"]
+                if avec_son:
+                    cmd += ["-map", "0:a:0", *AAC, "-b:a", "192k"]
+                cmd += ["-metadata", f"title={nom.strip() or propre}", "-movflags", "+faststart", "-f", "mp4",
+                        str(partiel)]
+                try:
+                    run(cmd, cancel=cancel, on_line=_suivi(longueur, lambda f, m: sous(f, m), "Copie…"),
+                        what="FFmpeg (séparer les films)")
+                    finaliser(partiel, dst)
+                except BaseException as exc:
+                    if not isinstance(exc, FichierOccupe):
+                        effacer(partiel)
+                    raise
+            sortis.append(dst)
+            faits += longueur
+    except Cancelled:
+        # n°22, E3 : « Arrêter » efface les films déjà écrits par CETTE séparation. Avant, le
+        # premier restait sur le disque et l'écran disait « Votre film n'a pas été modifié ».
+        raise Cancelled(_apres_arret(sortis)) from None
     if progress:
         progress(1.0, "Terminé")
     return sortis
+
+
+def _apres_arret(sortis: list[Path]) -> str:
+    """Efface les films terminés d'une séparation arrêtée. Renvoie la phrase qui dit ce qui reste."""
+    restent = []
+    for film in sortis:
+        effacer(film)
+        if Path(film).exists():          # ouvert dans un lecteur, dossier protégé : il reste
+            restent.append(Path(film))
+    if not restent:
+        return "Arrêté. Votre film n'a pas été modifié, et aucun film séparé n'a été gardé."
+    noms = ", ".join(f"« {f.name} »" for f in restent)
+    log.warning("séparation arrêtée : film(s) non effacé(s) : %s", noms)
+    if len(restent) == 1:
+        reste = f"Ce film séparé n'a pas pu être effacé (ouvert dans un autre programme ?) : {noms}"
+    else:
+        reste = f"Ces {len(restent)} films séparés n'ont pas pu être effacés (ouverts dans un autre programme ?) : {noms}"
+    return f"Arrêté. Votre film n'a pas été modifié. {reste}, dans le dossier {restent[0].parent}."
 
 
 # ---------------------------------------------------------------- nommer

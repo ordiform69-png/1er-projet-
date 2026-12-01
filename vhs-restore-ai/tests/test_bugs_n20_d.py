@@ -1,4 +1,4 @@
-"""Bugs n°20, agent D (Windows, fichiers, disque). Rien n'est corrigé dans vhs_restore/.
+"""Bugs n°20, agent D (Windows, fichiers, disque). Disque de format inconnu : corrigé en n°22 (E4).
 
 Chaque test décrit le comportement attendu après correction. Aujourd'hui le défaut
 existe encore : le test échoue, d'où xfail(strict=True).
@@ -94,7 +94,8 @@ def _tuer(pid: int) -> None:
         pass
 
 
-@pytest.mark.xfail(strict=True, reason="FFmpeg lancé comme dans tools.run() survit à la mort du processus père")
+@pytest.mark.xfail(strict=True, reason=(
+    "FFmpeg lancé par un Popen nu survit à la mort du processus père. n°22 (E5) : tools rattache chaque FFmpeg à un Job Object sous Windows ; ce test-ci, non lancé (Windows), garde son xfail. Voir test_son_n22.py : chemin Windows vérifié avec kernel32 remplacé, et test réel Windows."))
 def test_ffmpeg_meurt_avec_le_processus_qui_l_a_lance(tools):
     """Même Popen que tools.run (CREATE_NO_WINDOW, pas d'objet Job, pas de PDEATHSIG).
 
@@ -172,18 +173,16 @@ def test_extraction_7z_demande_l_utf8_comme_la_liste():
     assert source.count("-sccUTF-8") >= 2
 
 
-@pytest.mark.xfail(strict=True, reason="un lecteur réseau dont on ne lit pas le format échappe au contrôle FAT32")
 def test_fat32_reseau_inconnu_est_traite_comme_un_risque(monkeypatch, tmp_path):
     """systeme_de_fichiers renvoie "" si GetVolumeInformationW échoue (lecteur réseau).
 
     Un film de 3 h peut alors dépasser 4 Go sur un partage FAT32, sans avertissement.
-    On doit refuser, ou au moins prévenir, plutôt que de laisser passer.
+    n°22 (E4) : on prévient, sans jamais refuser (un disque réseau NTFS est courant).
     """
     info = MediaInfo(path=tmp_path / "cassette.mpg", has_audio=True, duration=3 * 3600,
                      width=720, height=576)
     s = Settings(profile_for("equilibre"))
     monkeypatch.setattr("vhs_restore.pipeline.systeme_de_fichiers", lambda _p: "")
-    # Aujourd'hui check_fat32 laisse passer si le format est inconnu.
-    # Après correction : un doute sur le format d'un gros fichier doit avertir.
-    with pytest.raises(tools_mod.ToolError, match="FAT32|4 Go|réseau"):
-        check_fat32(info, s, tmp_path)
+    avertissement = check_fat32(info, s, tmp_path)          # aucun refus
+    assert avertissement and "4 Go" in avertissement and "FAT32" in avertissement
+    assert "réseau" in avertissement
