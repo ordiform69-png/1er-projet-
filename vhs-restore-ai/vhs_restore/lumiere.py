@@ -38,15 +38,20 @@ ATTENTE_MS = 250                    # clics rapprochés : une seule image refait
 
 
 def filtres_utilisateur(valeurs: dict) -> list[str]:
-    """Les seuls réglages de l'utilisateur, appliqués à une image déjà restaurée (RVB)."""
+    """Les seuls réglages de l'utilisateur, appliqués à une image déjà restaurée (RVB).
+
+    Dans l'ordre du film : contraste et lumière, puis les crans « Plus vives » par vibrance
+    (pipeline.filtres_vibrance, les mêmes filtres). « Plus pâles » : −12 % par cran, comme le film."""
     lum, con, cou, tei = (pipeline.cran(valeurs.get(k, 0)) for k, *_ in REGLAGES)
     f = []
     if tei:
         f.append(f"colorchannelmixer=rr={1 + pipeline.PAS_TEINTE * tei:.4f}:bb={1 - pipeline.PAS_TEINTE * tei:.4f}")
-    if lum or con or cou:
+    if lum or con or cou < 0:
         f += ["format=yuv444p", f"eq=contrast={1 + pipeline.PAS_CONTRASTE * con:.4g}"
-                                f":saturation={1 + pipeline.PAS_COULEURS * cou:.4g}"
+                                f":saturation={1 + pipeline.PAS_COULEURS * min(0, cou):.4g}"
                                 f":gamma={1 + pipeline.PAS_LUMIERE * lum:.4g}"]
+    if cou > 0:
+        f += ["format=rgb48le", *pipeline.filtres_vibrance(cou)]
     return f
 
 

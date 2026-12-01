@@ -19,7 +19,7 @@ import pytest
 
 from conftest import FF, ff
 from test_couleur_film import _scene
-from vhs_restore import pipeline
+from vhs_restore import lumiere, pipeline
 from vhs_restore.probe import MediaInfo
 from vhs_restore.profiles import profile_for
 
@@ -85,6 +85,12 @@ def test_jamais_de_8_bits_dans_la_chaine_10_bits(pix_fmt):
     assert "rgb48le" in formats and all(x.endswith(("10le", "48le")) for x in formats), f
     # aucun format imposé au retour : blend reprend celui de la chaîne (4:2:2 gardé)
     assert not re.search(r"\[n22vibv\].*format=", ",".join(f))
+
+
+def test_apercu_instantane_par_vibrance():
+    f = lumiere.filtres_utilisateur({"couleurs": 2})
+    assert f == ["format=rgb48le", *pipeline.filtres_vibrance(2)], f
+    assert "saturation=0.76" in ",".join(lumiere.filtres_utilisateur({"couleurs": -2}))
 
 
 # --- mesures sur la scène ------------------------------------------------------------------------
@@ -155,3 +161,32 @@ def test_full_hd_et_source_bt709_gardent_les_couleurs(tmp_path):
             for k in range(3):
                 assert abs(trois[k][1] - zero[k][1]) <= 2.0, (matrice, k, zero[k], trois[k])
             assert trois[0][0] > 1.2 * zero[0][0]         # la couleur terne est bien avivée
+
+
+def _satavg(chemin, filtre=""):
+    t = subprocess.run([FF, "-v", "error", "-i", str(chemin), "-vf",
+                        f"{filtre}format=yuv444p,signalstats,metadata=print:file=-", "-frames:v", "1", "-f", "null", "-"],
+                       capture_output=True, text=True, check=True).stdout
+    return float(re.search(r"SATAVG=([\d.]+)", t).group(1))
+
+
+def test_l_apercu_instantane_a_la_saturation_du_film(tools, tmp_path):
+    """« Lumière et couleurs » : l'image instantanée et le film ont la même saturation moyenne, à
+    3 niveaux près, quel que soit le nombre de crans (le conseil compris)."""
+    film = tmp_path / "piece.mkv"
+    ff("-f", "lavfi", "-t", "2", "-i", SCENE, "-pix_fmt", "yuv420p", "-colorspace", "bt470bg", "-c:v", "ffv1", str(film))
+    from vhs_restore.probe import analyze
+    info = analyze(film, tools)
+    base_s = reglages()
+    original, base = lumiere.faire_base(info, base_s, tools.ffmpeg.path, tmp_path / "base", 1.0, False)
+    w, h = lumiere.taille(info, False)
+    for couleurs, auto in ((1, 0), (3, 0), (1, 2), (-2, 0)):
+        s = dataclasses.replace(base_s, couleurs=couleurs, couleurs_auto=auto)
+        apercu = lumiere.composer(tools.ffmpeg.path, original, base, lumiere.valeurs_affichees(s),
+                                  tmp_path / f"image{couleurs}{auto}.png")
+        vrai = tmp_path / f"vrai{couleurs}{auto}.png"
+        ff(*pipeline._seek(1.0, None), "-i", str(film), "-vf",
+           f"{pipeline.filter_chain(info, s)},scale={w}:{h},setsar=1,format=rgb24",
+           "-frames:v", "13", "-update", "1", str(vrai))
+        rapide, juste = _satavg(apercu, f"crop={w}:{h}:{w}:0,"), _satavg(vrai)
+        assert abs(rapide - juste) <= 3.0, (couleurs, auto, rapide, juste)
