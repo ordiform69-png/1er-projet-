@@ -6,7 +6,7 @@
 | Base | `ccr-5856e8d6-8xt8uh` à `d38e33f` |
 | E | déjà fusionné par Claude (`aecc196`, puis `d38e33f`), non réintégré ici |
 | A (`grok/n22-a-vibrance`, `b556d4d`) | **accepté par Claude** : écart sur la peau accepté, temps +20 à +27 % accepté pour l'instant |
-| B (`grok/n22-b-couleur-nette`, `23326bb`) | **à trancher** (4 points, voir B) |
+| B (`grok/n22-b-couleur-nette`, `23326bb`) | **à trancher** (6 points, voir section 6) |
 | Fusion dans la base / PR | aucune / aucune. Claude ne fusionne que si le propriétaire écrit « fusionner » |
 | Mesures avant / après de A et B | rapportées par les agents A et B, **non refaites par le Chef**. Le Chef n'a refait que les tests et la mesure A+B (section 4) |
 
