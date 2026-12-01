@@ -94,7 +94,8 @@ def _tuer(pid: int) -> None:
         pass
 
 
-@pytest.mark.xfail(strict=True, reason="FFmpeg lancé comme dans tools.run() survit à la mort du processus père")
+@pytest.mark.xfail(strict=True, reason=(
+    "FFmpeg lancé par un Popen nu survit à la mort du processus père. n°22 (E5) : tools rattache chaque FFmpeg à un Job Object sous Windows ; ce test-ci, non lancé (Windows), garde son xfail. Voir test_son_n22.py : chemin Windows vérifié avec kernel32 remplacé, et test réel Windows."))
 def test_ffmpeg_meurt_avec_le_processus_qui_l_a_lance(tools):
     """Même Popen que tools.run (CREATE_NO_WINDOW, pas d'objet Job, pas de PDEATHSIG).
 

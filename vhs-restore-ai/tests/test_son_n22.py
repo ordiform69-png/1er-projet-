@@ -239,3 +239,107 @@ def test_disque_inconnu_avertit_sans_jamais_refuser(heures, monkeypatch, tmp_pat
 def dataclasses_replace(obj, **kw):
     import dataclasses
     return dataclasses.replace(obj, **kw)
+
+
+# ---------------------------------------------------------------- 5. Job Object (Windows)
+class _Kernel32Factice:
+    """kernel32 remplacé : on note ce que le chemin Windows demande au système."""
+
+    def __init__(self):
+        self.jobs, self.limites, self.rattaches = 0, [], []
+
+    def CreateJobObjectW(self, _securite, _nom):
+        self.jobs += 1
+        return 4242
+
+    def SetInformationJobObject(self, job, classe, limites, taille):
+        self.limites.append((job, classe, limites._obj.BasicLimitInformation.LimitFlags, taille))
+        return 1
+
+    def AssignProcessToJobObject(self, job, poignee):
+        self.rattaches.append((job, poignee))
+        return 1
+
+
+def test_chemin_windows_rattache_chaque_ffmpeg_au_job(tools, monkeypatch):
+    """Sous Windows, chaque FFmpeg lancé par tools (run, son fournisseur, les lectures courtes)
+    est rattaché à UN job marqué KILL_ON_JOB_CLOSE. Vérifié ici avec kernel32 remplacé."""
+    import ctypes
+    import subprocess
+    import threading
+    from vhs_restore import tools as outils
+
+    k = _Kernel32Factice()
+    poignees = []
+    vrai_popen = subprocess.Popen
+
+    class PopenWindows(vrai_popen):
+        def __init__(self, *a, **kw):
+            super().__init__(*a, **kw)
+            self._handle = 9000 + len(poignees)        # la poignée de processus de Windows
+            poignees.append(self._handle)
+
+    monkeypatch.setattr(outils, "IS_WIN", True)
+    monkeypatch.setattr(outils, "_job", None)
+    monkeypatch.setattr(outils, "_kernel32", lambda: k)
+    monkeypatch.setattr(outils.subprocess, "Popen", PopenWindows)
+    ff = tools.ffmpeg.path
+    court = [ff, "-hide_banner", "-nostdin", "-loglevel", "error", "-f", "lavfi", "-i",
+             "nullsrc=s=16x16:d=0.2", "-f", "null", "-"]
+    outils.run(court, what="FFmpeg (essai)")
+    outils.run(court[:5] + ["-f", "rawvideo", "-pix_fmt", "gray", "-s", "16x16", "-i", "-",
+                            "-f", "null", "-"], what="FFmpeg (essai)",
+               feeder=[ff, "-v", "error", "-f", "lavfi", "-i", "nullsrc=s=16x16:d=0.2",
+                       "-f", "rawvideo", "-pix_fmt", "gray", "-"])
+    outils.run_capture(court)                                  # lecture courte, sans « Arrêter »
+    with outils.sondages_annulables(threading.Event()):
+        outils.run_capture(court)                              # lecture courte annulable
+    assert len(poignees) == 5, poignees
+    assert k.rattaches == [(4242, p) for p in poignees], k.rattaches
+    assert k.jobs == 1                                          # un seul job pour tout le logiciel
+    (job, classe, drapeaux, taille), = k.limites
+    assert (job, classe) == (4242, 9) and drapeaux & 0x2000     # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+    if ctypes.sizeof(ctypes.c_void_p) == 8:
+        assert taille == 144                                    # JOBOBJECT_EXTENDED_LIMIT_INFORMATION, x64
+
+
+def test_hors_windows_aucun_job(tools, monkeypatch):
+    """Linux, macOS : rien ne change, kernel32 n'est jamais appelé."""
+    from vhs_restore import tools as outils
+    monkeypatch.setattr(outils, "_kernel32", lambda: pytest.fail("kernel32 appelé hors Windows"))
+    if outils.IS_WIN:
+        pytest.skip("Windows")
+    outils.run([tools.ffmpeg.path, "-hide_banner", "-nostdin", "-loglevel", "error", "-f", "lavfi",
+                "-i", "nullsrc=s=16x16:d=0.1", "-f", "null", "-"], what="FFmpeg (essai)")
+
+
+@pytest.mark.skipif(__import__("os").name != "nt", reason="non lancé (Windows) : Job Object")
+def test_windows_ffmpeg_meurt_avec_le_logiciel(tools):
+    """Le vrai système : le processus père lance FFmpeg par tools, puis meurt (os._exit, comme
+    « Fin de tâche »). FFmpeg ne doit plus être vivant. Même FFmpeg borné que le test D1 (-re, d=30)."""
+    import subprocess
+    import sys
+    import time
+    from pathlib import Path
+    from test_bugs_n20_d import _tuer, _vivant
+    code = r"""
+import os, subprocess, sys
+sys.path.insert(0, sys.argv[2])
+from vhs_restore import tools
+proc = tools._lancer(
+    [sys.argv[1], "-hide_banner", "-nostdin", "-loglevel", "error",
+     "-re", "-f", "lavfi", "-i", "nullsrc=s=64x64:r=1:d=30", "-f", "null", "-"],
+    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    creationflags=tools._NO_WINDOW)
+os.write(1, str(proc.pid).encode("ascii"))
+os._exit(0)
+"""
+    racine = str(Path(__file__).resolve().parents[1])
+    aide = subprocess.run([sys.executable, "-c", code, tools.ffmpeg.path, racine],
+                          capture_output=True, timeout=20, check=True)
+    pid = int(aide.stdout.decode().strip())
+    try:
+        time.sleep(0.4)
+        assert _vivant(pid) is False
+    finally:
+        _tuer(pid)

@@ -339,6 +339,106 @@ def ff_input(path: str | Path) -> list[str]:
     return ["-i", p]
 
 
+# ---------------------------------------------------------------- Job Object (Windows)
+# n°22, E5 (D1 de la n°20) : sous Windows, « Fin de tâche » sur le logiciel (ou un plantage) ne
+# tue pas ses enfants : FFmpeg continuait d'écrire et de verrouiller le film. Chaque FFmpeg lancé
+# ici est rattaché à un « Job Object » marqué JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE : le système
+# ferme la poignée du job quand le logiciel meurt, de quelque façon que ce soit, et tue alors
+# tout ce qui y est rattaché. Le logiciel lui-même n'y entre pas : un lecteur vidéo ouvert par
+# « Écouter » survit à sa fermeture. Sous Linux et macOS, rien ne change.
+JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x2000
+_JOB_EXTENDED_LIMIT_INFORMATION = 9          # JobObjectExtendedLimitInformation
+_job_verrou = threading.Lock()
+_job: int | None = None                      # None : pas encore créé ; 0 : impossible (on n'insiste pas)
+
+
+def _kernel32():
+    import ctypes
+    from ctypes import wintypes
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    k.CreateJobObjectW.restype = wintypes.HANDLE
+    k.CreateJobObjectW.argtypes = [ctypes.c_void_p, wintypes.LPCWSTR]
+    k.SetInformationJobObject.restype = wintypes.BOOL
+    k.SetInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
+    k.AssignProcessToJobObject.restype = wintypes.BOOL
+    k.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
+    return k
+
+
+def _limites_job():
+    """JOBOBJECT_EXTENDED_LIMIT_INFORMATION avec KILL_ON_JOB_CLOSE (tailles 64 et 32 bits)."""
+    import ctypes
+
+    class _Base(ctypes.Structure):
+        _fields_ = [("PerProcessUserTimeLimit", ctypes.c_int64), ("PerJobUserTimeLimit", ctypes.c_int64),
+                    ("LimitFlags", ctypes.c_uint32), ("MinimumWorkingSetSize", ctypes.c_size_t),
+                    ("MaximumWorkingSetSize", ctypes.c_size_t), ("ActiveProcessLimit", ctypes.c_uint32),
+                    ("Affinity", ctypes.c_size_t), ("PriorityClass", ctypes.c_uint32),
+                    ("SchedulingClass", ctypes.c_uint32)]
+
+    class _Io(ctypes.Structure):
+        _fields_ = [(n, ctypes.c_uint64) for n in ("ReadOperationCount", "WriteOperationCount",
+                                                   "OtherOperationCount", "ReadTransferCount",
+                                                   "WriteTransferCount", "OtherTransferCount")]
+
+    class _Etendue(ctypes.Structure):
+        _fields_ = [("BasicLimitInformation", _Base), ("IoInfo", _Io),
+                    ("ProcessMemoryLimit", ctypes.c_size_t), ("JobMemoryLimit", ctypes.c_size_t),
+                    ("PeakProcessMemoryUsed", ctypes.c_size_t), ("PeakJobMemoryUsed", ctypes.c_size_t)]
+
+    limites = _Etendue()
+    limites.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+    return limites
+
+
+def _job_windows() -> int:
+    """Le job du logiciel, créé une fois. Sa poignée n'est jamais fermée : c'est la mort du
+    processus qui la ferme, et qui tue alors les FFmpeg rattachés. 0 si impossible."""
+    global _job
+    with _job_verrou:
+        if _job is None:
+            _job = 0
+            try:
+                import ctypes
+                k = _kernel32()
+                poignee = k.CreateJobObjectW(None, None)
+                if poignee:
+                    limites = _limites_job()
+                    if k.SetInformationJobObject(poignee, _JOB_EXTENDED_LIMIT_INFORMATION,
+                                                 ctypes.byref(limites), ctypes.sizeof(limites)):
+                        _job = int(poignee)
+                    else:
+                        log.warning("Job Object : limites refusées (erreur %s)", ctypes.get_last_error())
+            except Exception:                 # jamais bloquant : FFmpeg tourne quand même
+                log.exception("Job Object indisponible")
+        return _job
+
+
+def rattacher_au_job(proc: subprocess.Popen) -> bool:
+    """Sous Windows, FFmpeg (ou tout outil) meurt avec le logiciel. Ailleurs : rien. Jamais d'erreur."""
+    if not IS_WIN:
+        return False
+    job = _job_windows()
+    poignee = getattr(proc, "_handle", None)
+    if not job or poignee is None:
+        return False
+    try:
+        if _kernel32().AssignProcessToJobObject(job, int(poignee)):
+            return True
+        import ctypes
+        log.warning("Job Object : processus %s non rattaché (erreur %s)", proc.pid, ctypes.get_last_error())
+    except Exception:
+        log.exception("Job Object : rattachement impossible")
+    return False
+
+
+def _lancer(cmd, **options) -> subprocess.Popen:
+    """subprocess.Popen, puis rattachement au job (Windows)."""
+    proc = subprocess.Popen(cmd, **options)
+    rattacher_au_job(proc)
+    return proc
+
+
 _arret = ContextVar("arret_sondage", default=None)
 
 
@@ -353,13 +453,25 @@ def sondages_annulables(event):
 
 def capture(cmd, *, timeout, **options):
     event = _arret.get()
-    if event is None:
+    if event is None and not IS_WIN:
         return subprocess.run(cmd, timeout=timeout, **options)
-    if event.is_set():
+    if event is not None and event.is_set():
         raise Cancelled()
-    options.pop("capture_output")
+    if options.pop("capture_output", False):
+        options.setdefault("stdout", subprocess.PIPE)
+        options.setdefault("stderr", subprocess.PIPE)
+    if event is None:
+        # Windows : comme subprocess.run, mais rattaché au job (n°22, E5).
+        with _lancer(cmd, **options) as proc:
+            try:
+                stdout, stderr = proc.communicate(timeout=timeout)
+            except BaseException:
+                proc.kill()
+                proc.communicate()
+                raise
+            return subprocess.CompletedProcess(cmd, proc.returncode, stdout, stderr)
     limite = time.monotonic() + timeout
-    with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **options) as proc:
+    with _lancer(cmd, **options) as proc:
         try:
             while not event.is_set():
                 reste = limite - time.monotonic()
@@ -525,8 +637,8 @@ def run(cmd: list[str], *, cancel: threading.Event | None = None,
     feed_err: list[str] = []
     try:
         if feeder:
-            feed_proc = subprocess.Popen(feeder, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                         stdin=subprocess.DEVNULL, creationflags=_NO_WINDOW)
+            feed_proc = _lancer(feeder, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                stdin=subprocess.DEVNULL, creationflags=_NO_WINDOW)
 
             def drain() -> None:  # stderr du fournisseur : gardé pour le diagnostic
                 for raw in feed_proc.stderr:
@@ -534,9 +646,9 @@ def run(cmd: list[str], *, cancel: threading.Event | None = None,
                     del feed_err[:-60]
 
             threading.Thread(target=drain, daemon=True).start()
-        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                stdin=feed_proc.stdout if feed_proc else subprocess.DEVNULL,
-                                cwd=cwd, env=env, text=True, encoding="utf-8", errors="replace", creationflags=_NO_WINDOW)
+        proc = _lancer(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                       stdin=feed_proc.stdout if feed_proc else subprocess.DEVNULL,
+                       cwd=cwd, env=env, text=True, encoding="utf-8", errors="replace", creationflags=_NO_WINDOW)
         if feed_proc:
             feed_proc.stdout.close()  # seul ffmpeg garde le tube ouvert
     except OSError as exc:
