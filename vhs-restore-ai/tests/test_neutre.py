@@ -91,3 +91,45 @@ def test_le_conseil_de_couleur_garde_aussi_un_gris_neutre():
     """Le conseil « pâlie » (couleurs_auto, jusqu'à 2 crans « Plus vives ») s'ajoute sans décaler le gris."""
     for cle in PROFILS.values():
         _verifie(_mesure("sombre", profil=cle, couleurs_auto=2), (cle, "conseil"))
+
+
+def _ecart_filtres(filtres: list[str]) -> dict:
+    """Écarts au neutre d'une chaîne 8 bits (aperçu ou photo), sur une rampe de gris."""
+
+    w, h = 320, 180
+    src = (f"nullsrc=s={w}x{h}:r=1:d=1,format=yuv444p,"
+           f"geq=lum='16+200*X/{w - 1}':cb=128:cr=128")
+    chaine = ",".join(x for x in filtres if not x.startswith("format=rgb") and not x.startswith("format=gray"))
+
+    def lire(pix: str) -> np.ndarray:
+        p = subprocess.run(
+            ["ffmpeg", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", src,
+             "-vf", chaine, "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", pix, "-"],
+            capture_output=True)
+        assert p.returncode == 0, p.stderr.decode()[-400:]
+        return np.frombuffer(p.stdout, np.uint8)
+
+    yuv = lire("yuv444p")
+    u = yuv[w * h:2 * w * h].reshape(h, w)[8:-8, 8:-8].astype(float)
+    v = yuv[2 * w * h:].reshape(h, w)[8:-8, 8:-8].astype(float)
+    rvb = lire("rgb24").reshape(h, w, 3)[8:-8, 8:-8].reshape(-1, 3).astype(float).mean(0)
+    return {"u": float(u.mean() - 128), "v": float(v.mean() - 128),
+            "vert": float(rvb[1] - (rvb[0] + rvb[2]) / 2)}
+
+
+def test_apercu_et_photo_gardent_un_gris_neutre():
+    """eq (aperçu « Plus pâles », photo) envoyait U = V = 128 vers 127. Plus maintenant."""
+    import dataclasses
+
+    from vhs_restore import lumiere, photo
+    from vhs_restore.profiles import profile_for
+
+    for crans in (-3, -2, -1, 1, 2, 3):
+        _verifie(_ecart_filtres(lumiere.filtres_utilisateur({"couleurs": crans, "lumiere": 1, "contraste": -1})),
+                 ("aperçu", crans))
+    info = MediaInfo(path=Path("p.jpg"), width=640, height=480, fps=Fraction(1),
+                     dar=Fraction(4, 3), sar=Fraction(1), scan="progressive")
+    base = pipeline.Settings(profile_for("fidele", "photo"), source="photo")
+    for crans in (-2, -1, 1, 2):
+        s = dataclasses.replace(base, couleurs=crans, lumiere=1)
+        _verifie(_ecart_filtres(photo.photo_chain(info, s)), ("photo", crans))

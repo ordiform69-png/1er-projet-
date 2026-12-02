@@ -621,6 +621,23 @@ def _expr_chroma(saturation: float) -> str:
     return f"(val-{_NEUTRE10})*({ci}/4096)+{_NEUTRE10}"
 
 
+def expr_chroma_8(saturation: float) -> str:
+    """Même coefficient entier qu'eq, mais autour de 128 : un gris neutre reste 128.
+
+    eq envoie 128 vers 127 dès que la saturation n'est pas 1 (moins de bleu et moins de rouge).
+    L'aperçu instantané et les photos sont encore en 8 bits : ils passent par ici."""
+    ci = int(float(saturation) * 4096)
+    return f"(val-128)*({ci}/4096)+128"
+
+
+def filtres_saturation_8(saturation: float) -> list[str]:
+    """Saturation 8 bits par lutyuv. Liste vide si elle vaut 1 (eq ne décale pas U ni V)."""
+    if abs(float(saturation) - 1.0) <= 1e-6:
+        return []
+    uv = expr_chroma_8(saturation)
+    return [f"lutyuv=u='{uv}':v='{uv}'"]
+
+
 def _expr_gamma(contrast: float, gamma: float) -> str:
     """Courbe d'eq quand le gamma n'est pas 1 : puissance, puis × 256 tronqué.
 

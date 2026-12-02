@@ -41,15 +41,20 @@ def filtres_utilisateur(valeurs: dict) -> list[str]:
     """Les seuls réglages de l'utilisateur, appliqués à une image déjà restaurée (RVB).
 
     Dans l'ordre du film : contraste et lumière, puis les crans « Plus vives » par vibrance
-    (pipeline.filtres_vibrance, les mêmes filtres). « Plus pâles » : −12 % par cran, comme le film."""
+    (pipeline.filtres_vibrance, les mêmes filtres). « Plus pâles » : −12 % par cran, comme le film,
+    autour du gris neutre (eq décalait U et V de 128 à 127)."""
     lum, con, cou, tei = (pipeline.cran(valeurs.get(k, 0)) for k, *_ in REGLAGES)
     f = []
     if tei:
         f.append(f"colorchannelmixer=rr={1 + pipeline.PAS_TEINTE * tei:.4f}:bb={1 - pipeline.PAS_TEINTE * tei:.4f}")
     if lum or con or cou < 0:
-        f += ["format=yuv444p", f"eq=contrast={1 + pipeline.PAS_CONTRASTE * con:.4g}"
-                                f":saturation={1 + pipeline.PAS_COULEURS * min(0, cou):.4g}"
-                                f":gamma={1 + pipeline.PAS_LUMIERE * lum:.4g}"]
+        contrast = 1 + pipeline.PAS_CONTRASTE * con
+        gamma = 1 + pipeline.PAS_LUMIERE * lum
+        sat = 1 + pipeline.PAS_COULEURS * min(0, cou)
+        f.append("format=yuv444p")
+        if abs(contrast - 1) > 1e-6 or abs(gamma - 1) > 1e-6:
+            f.append(f"eq=contrast={contrast:.4g}:saturation=1:gamma={gamma:.4g}")
+        f += pipeline.filtres_saturation_8(sat)
     if cou > 0:
         f += ["format=rgb48le", *pipeline.filtres_vibrance(cou)]
     return f

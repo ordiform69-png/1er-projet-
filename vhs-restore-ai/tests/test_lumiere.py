@@ -55,7 +55,8 @@ def test_photo_recoit_les_memes_reglages():
     s = dataclasses.replace(reglages(), source="video")
     assert not any("gamma" in x for x in photo.photo_chain(info, s))
     chaine = photo.photo_chain(info, dataclasses.replace(s, lumiere=1, couleurs=1))
-    assert any(x.startswith("eq=") and "gamma=1.1" in x and "saturation=1.12" in x for x in chaine), chaine
+    assert any(x.startswith("eq=") and "gamma=1.1" in x and "saturation=1:" in x for x in chaine), chaine
+    assert any("(val-128)*(4587/4096)+128" in x for x in chaine), chaine
 
 
 def test_les_niveaux_ne_sont_etires_qu_a_moitie():

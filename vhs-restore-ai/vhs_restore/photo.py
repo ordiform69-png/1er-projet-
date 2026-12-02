@@ -92,7 +92,11 @@ def photo_chain(info: MediaInfo, s: pipeline.Settings, *, after_ai: bool = False
             # réglages de l'utilisateur seulement : le profil photo garde ses propres filtres
             c, sat, g = pipeline.reglages_image(dataclasses.replace(s, profile=dataclasses.replace(
                 s.profile, contrast=1.0, saturation=1.0)))
-            f.append(f"eq=contrast={c:.4g}:saturation={sat:.4g}:gamma={g:.4g}")
+            # contraste et lumière : eq (saturation 1, qui ne décale pas le gris).
+            # saturation : lutyuv autour de 128. eq l'envoyait à 127 (vert-jaune).
+            if abs(c - 1) > 1e-6 or abs(g - 1) > 1e-6:
+                f.append(f"eq=contrast={c:.4g}:saturation=1:gamma={g:.4g}")
+            f += pipeline.filtres_saturation_8(sat)
     if after_ai:
         f.append(f"scale={info.width * 2}:{info.height * 2}:flags=lanczos")   # IA x4 ramenée à x2
     elif upscale:

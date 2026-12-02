@@ -90,7 +90,7 @@ def test_jamais_de_8_bits_dans_la_chaine_10_bits(pix_fmt):
 def test_apercu_instantane_par_vibrance():
     f = lumiere.filtres_utilisateur({"couleurs": 2})
     assert f == ["format=rgb48le", *pipeline.filtres_vibrance(2)], f
-    assert "saturation=0.76" in ",".join(lumiere.filtres_utilisateur({"couleurs": -2}))
+    assert "(val-128)*(3112/4096)+128" in ",".join(lumiere.filtres_utilisateur({"couleurs": -2}))
 
 
 # --- mesures sur la scène ------------------------------------------------------------------------
