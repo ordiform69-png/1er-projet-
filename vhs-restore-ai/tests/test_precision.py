@@ -90,7 +90,10 @@ def test_image_ordinaire_moyennes_a_un_255_pres():
                      dar=Fraction(4, 3), sar=Fraction(1), scan="progressive", pix_fmt="yuv420p")
     s = pipeline.Settings(profile_for("equilibre", "video"), scan="progressive")
     new = pipeline.filter_chain(info, s)
-    old = ("removegrain=m0=1:m1=1:m2=1,hqdn3d=3:5:4.5:7,eq=contrast=1.04:saturation=1.08,"
+    # Référence 8 bits : contraste d'eq, puis saturation exacte autour du gris neutre (128). La
+    # saturation d'eq ne le garde pas (U = V = 127 pour un gris) : c'était le défaut jaune-vert.
+    old = ("removegrain=m0=1:m1=1:m2=1,hqdn3d=3:5:4.5:7,eq=contrast=1.04,"
+           "lutyuv=u='(val-128)*1.08+128':v='(val-128)*1.08+128',"
            "cas=strength=0.3,setsar=1/1,format=yuv420p")
     src = "testsrc2=s=320x240:r=1:d=1,format=yuv420p"
 
