@@ -606,6 +606,21 @@ def _expr_lineaire(contrast: float) -> str:
     return f"val*({ci}/4096)+({bi - 0.5})*({_PEAK10}/255)"
 
 
+_NEUTRE10 = 512      # gris neutre de la couleur (U = V) en codes 10 bits : 128 en 8 bits
+
+
+def _expr_chroma(saturation: float) -> str:
+    """Saturation de U et de V autour du gris neutre : (val − 512) × s + 512.
+
+    La droite de la luminance (_expr_lineaire) n'a pas ce pivot : elle décalait un gris neutre
+    d'environ −1,5 niveau sur U et sur V (le eq d'origine fait de même, −1), donc tout gris
+    virait au vert-jaune dès que la saturation n'était pas 1 (profils Bien nettoyé et
+    Nettoyage au plus fort, crans « Plus pâles »). Le coefficient reste l'entier d'eq (× 4096).
+    lutyuv borne le résultat à la plage 10 bits."""
+    ci = int(saturation * 4096)
+    return f"(val-{_NEUTRE10})*({ci}/4096)+{_NEUTRE10}"
+
+
 def _expr_gamma(contrast: float, gamma: float) -> str:
     """Courbe d'eq quand le gamma n'est pas 1 : puissance, puis × 256 tronqué.
 
@@ -641,7 +656,7 @@ def _filtres_eq(contraste: float, saturation: float, gamma: float) -> list[str]:
     elif abs(contraste - 1) > 1e-6:
         opts.append(f"y='{_expr_lineaire(contraste)}'")
     if abs(saturation - 1) > 1e-6:
-        uv = _expr_lineaire(saturation)
+        uv = _expr_chroma(saturation)
         opts.append(f"u='{uv}'")
         opts.append(f"v='{uv}'")
     f = ["lutyuv=" + ":".join(opts)] if opts else []

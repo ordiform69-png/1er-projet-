@@ -27,11 +27,12 @@ def info_video():
 
 def test_sans_reglage_la_chaine_ne_change_pas():
     f = pipeline.pre_filters(info_video(), reglages())
-    # Même contraste 1,04 et saturation 1,08 que l'ancien eq, en 10 bits (entiers d'eq).
+    # Même contraste 1,04 et saturation 1,08 que l'ancien eq, en 10 bits (entiers d'eq) ; la couleur
+    # pivote sur le gris neutre (512), pas sur la droite de la luminance.
     lut = [x for x in f if x.startswith("lutyuv=")]
     assert lut == ["lutyuv=y='val*(4259/4096)+(-6.5)*(1023/255)'"
-                   ":u='val*(4423/4096)+(-11.5)*(1023/255)'"
-                   ":v='val*(4423/4096)+(-11.5)*(1023/255)'"]
+                   ":u='(val-512)*(4423/4096)+512'"
+                   ":v='(val-512)*(4423/4096)+512'"]
     assert not any("colorchannelmixer" in x for x in f)
 
 

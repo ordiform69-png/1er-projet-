@@ -45,7 +45,7 @@ def info_vhs(**autres):
 def test_plus_vives_passe_par_vibrance_et_garde_la_base_du_profil():
     f = pipeline.pre_filters(info_vhs(), reglages(couleurs=2))
     lut = next(x for x in f if x.startswith("lutyuv="))
-    assert "u='val*(4423/4096)" in lut, lut              # ×1,08 du profil, pas ×1,08 × 1,24
+    assert "u='(val-512)*(4423/4096)+512'" in lut, lut              # ×1,08 du profil, pas ×1,08 × 1,24
     bloc = f[-1]
     assert bloc == ("split[n22viby][n22vibc];[n22vibc]scale=iw/2:ih/2:flags=area+full_chroma_int,format=rgb48le,"
                     "huesaturation=saturation=-0.14:colors=r:strength=4.8:rw=0.299:gw=0.587:bw=0.114,"
@@ -69,9 +69,9 @@ def test_plus_pales_et_zero_cran_inchanges():
     zero = pipeline.pre_filters(info_vhs(), reglages())
     assert zero == ["removegrain=m0=1:m1=1:m2=1", "format=yuv420p10le", "hqdn3d=3:5:4.5:7",
                     "lutyuv=y='val*(4259/4096)+(-6.5)*(1023/255)'"
-                    ":u='val*(4423/4096)+(-11.5)*(1023/255)':v='val*(4423/4096)+(-11.5)*(1023/255)'"]
+                    ":u='(val-512)*(4423/4096)+512':v='(val-512)*(4423/4096)+512'"]
     pales = ",".join(pipeline.pre_filters(info_vhs(), reglages(couleurs=-2)))
-    assert "u='val*(3361/4096)" in pales and "vibrance" not in pales     # 1,08 × 0,76, comme avant
+    assert "u='(val-512)*(3361/4096)+512'" in pales and "vibrance" not in pales     # 1,08 × 0,76, comme avant
     # Nettoyage léger (saturation 1) : un cran fait quand même son effet
     leger = pipeline.pre_filters(info_vhs(), reglages("fidele", couleurs=1))
     assert "vibrance=intensity=0.18" in ",".join(leger), leger
