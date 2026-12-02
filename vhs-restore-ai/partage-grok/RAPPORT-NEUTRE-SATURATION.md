@@ -65,8 +65,16 @@ Gris neutre (U = V = 128) par la vraie chaîne `filter_chain`, FFmpeg 7.1.5.
 - **Vibrance seule ne décale pas un gris neutre** (0,00 mesuré, 0 à 3 crans, sans bruit) : pas de correction dans `filtres_vibrance`. Elle amplifiait seulement l'écart venu de lutyuv.
 
 ## Points ouverts
-1. **Aperçu instantané et photos** : `lumiere.filtres_utilisateur` (« Plus pâles » dans l'aperçu rapide) et `photo.py` utilisent encore le `eq` natif de FFmpeg (neutre à 127 : ≈ −1 niveau sur U et V, plus faible). Non corrigé (hors périmètre autorisé, `pipeline.py` seulement) ; non mesuré.
-2. **`cast_gains`** (`probe.py:565`) : bornes 0,85 à 1,18 par canal. Une dominante mesurée bleu-violet (ex. 125 ; 118 ; 140) donne des gains (1,02 ; 1,08 ; 0,91), donc un tirage jaune-vert. Neutre bruité : gains à ±0,004 près (pas de biais). Sur une vraie cassette : **non lancé**.
-3. **FFmpeg 9.1 (gyan.dev, Windows)** : **non lancé** (essais sous FFmpeg 7.1.5 Debian).
+1. **Aperçu instantané et photos** : corrigé ensuite (voir plus bas). `eq` natif envoyait U = V = 128 vers 127.
+2. **`cast_gains`** (`probe.py:565`) : bornes 0,85 à 1,18 par canal. Une dominante mesurée bleu-violet (ex. 125 ; 118 ; 140) donne des gains (1,02 ; 1,08 ; 0,91), donc un tirage jaune-vert. C'est le rôle de la balance : ramener les trois moyennes vers le même niveau, pas un pivot faux. Neutre bruité : gains à ±0,004 près (pas de biais). Sur une vraie cassette : **non lancé**. Non modifié.
+3. **FFmpeg 9.1 (gyan.dev, Windows)** : **non lancé** (essais sous FFmpeg 7.0.2-static pour l'aperçu et les photos, 7.1.5 Debian pour le film).
 4. **Vrai film du père** : **non lancé**. Tout est mesuré sur clips synthétiques ; à confirmer à l'œil sur ses films sombres.
 5. Une cassette déjà passée avec l'ancien code garde son défaut : il faut la restaurer de nouveau.
+
+## Suite : aperçu et photos (eq 8 bits)
+
+`lumiere.filtres_utilisateur` (« Plus pâles ») et `photo.py` utilisaient encore `eq`. Mesure avant, rampe de gris, FFmpeg 7.0.2 : U = V = 128 sort à 127, écart « G − (R+B)/2 » = +3,0 niveaux, que la saturation soit 1,12 ou 0,76. Après : 0,00 partout (aperçu, 1 à 3 crans « Plus vives » et « Plus pâles », avec lumière et contraste ; photo « Nettoyage léger », lumière +1, couleurs −2 à +2).
+
+La saturation 8 bits passe par `pipeline.filtres_saturation_8` : `(val-128)*(ci/4096)+128`. Contraste et lumière restent dans `eq` avec `saturation=1` (qui ne décale pas U ni V). Les photos gardent le facteur de saturation (pas la vibrance du film). `cast_gains` n'est pas touché. Commit `aa4f734`.
+
+Tests (timeout 900, pas la suite complète) : `test_neutre` (dont le nouveau cas aperçu et photo), `test_vibrance`, `test_lumiere` : tous passés.
