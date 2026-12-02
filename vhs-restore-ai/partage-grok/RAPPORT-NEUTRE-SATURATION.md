@@ -47,7 +47,7 @@ Gris neutre (U = V = 128) par la vraie chaîne `filter_chain`, FFmpeg 7.1.5.
 **A. test_neutre : écart U (= V) en niveaux 8 bits, rampe de gris, avant → après (tolérance 0,6)**
 | Profil | 0 cran | Vives +1 / +2 / +3 | Pâles −1 / −2 / −3 |
 |---|---|---|---|
-| Nettoyage léger | 0 → 0 | 0 → 0 | −1,0…−1,8 → 0 |
+| Nettoyage léger | 0 → 0 | 0 → 0 | −1,0 / −1,25 / −0,5 → 0 |
 | Bien nettoyé, naturel | −1,75 → 0 | −2,0 / −2,0 / −2,25 → 0 | −1,0 / −1,75 / −1,0 → 0 |
 | Nettoyage au plus fort | −1,25 → 0 | −1,5 / −1,75 / −2,0 → 0 | −1,5 / −0,75 / −0,75 → 0 |
 
