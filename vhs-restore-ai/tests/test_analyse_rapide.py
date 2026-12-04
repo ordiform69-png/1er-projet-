@@ -1,21 +1,22 @@
 """L'analyse du son ne lit le fichier qu'une fois, et conclut comme avant.
 Opposition de phase : une deuxième lecture groupée, parce que la somme des côtés s'annule."""
-import subprocess
-
 from conftest import ff
 from vhs_restore.audio_check import measure
 
 
 def _count(monkeypatch):
+    """Compte chaque lecture FFmpeg de measure, que Windows passe par Popen
+    (rattaché au job) ou Linux par subprocess.run."""
     calls = []
-    real = subprocess.run
+    from vhs_restore import audio_check
+    real = audio_check.run_capture
 
     def wrapped(cmd, *args, **kwargs):
         if cmd and "ffmpeg" in str(cmd[0]):
             calls.append(list(cmd))
         return real(cmd, *args, **kwargs)
 
-    monkeypatch.setattr("vhs_restore.tools.subprocess.run", wrapped)
+    monkeypatch.setattr(audio_check, "run_capture", wrapped)
     return calls
 
 

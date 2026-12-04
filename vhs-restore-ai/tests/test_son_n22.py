@@ -292,8 +292,26 @@ def test_chemin_windows_rattache_chaque_ffmpeg_au_job(tools, monkeypatch):
     class PopenWindows(vrai_popen):
         def __init__(self, *a, **kw):
             super().__init__(*a, **kw)
-            self._handle = 9000 + len(poignees)        # la poignée de processus de Windows
+            self._poignee_reelle = getattr(self, "_handle", None)
+            self._handle = 9000 + len(poignees)        # la poignée vue par le job
             poignees.append(self._handle)
+
+        def _reprendre(self):
+            # wait/communicate sur le vrai Windows refusent une poignée inventée
+            if self._handle != self._poignee_reelle:
+                self._handle = self._poignee_reelle
+
+        def wait(self, timeout=None):
+            self._reprendre()
+            return super().wait(timeout)
+
+        def communicate(self, *a, **kw):
+            self._reprendre()
+            return super().communicate(*a, **kw)
+
+        def poll(self):
+            self._reprendre()
+            return super().poll()
 
     monkeypatch.setattr(outils, "IS_WIN", True)
     monkeypatch.setattr(outils, "_job", None)
