@@ -73,8 +73,67 @@ Gris neutre (U = V = 128) par la vraie chaîne `filter_chain`, FFmpeg 7.1.5.
 
 ## Suite : aperçu et photos (eq 8 bits)
 
-`lumiere.filtres_utilisateur` (« Plus pâles ») et `photo.py` utilisaient encore `eq`. Mesure avant, rampe de gris, FFmpeg 7.0.2 : U = V = 128 sort à 127, écart « G − (R+B)/2 » = +3,0 niveaux, que la saturation soit 1,12 ou 0,76. Après : 0,00 partout (aperçu, 1 à 3 crans « Plus vives » et « Plus pâles », avec lumière et contraste ; photo « Nettoyage léger », lumière +1, couleurs −2 à +2).
+Autorisation du propriétaire : `lumiere.py` et `photo.py` (et le petit relais `pipeline.filtres_saturation_8`, pour ne pas dupliquer la formule).
 
-La saturation 8 bits passe par `pipeline.filtres_saturation_8` : `(val-128)*(ci/4096)+128`. Contraste et lumière restent dans `eq` avec `saturation=1` (qui ne décale pas U ni V). Les photos gardent le facteur de saturation (pas la vibrance du film). `cast_gains` n'est pas touché. Commit `aa4f734`.
+`lumiere.filtres_utilisateur` (« Plus pâles » de l'aperçu instantané) et `photo.py` utilisaient encore le `eq` natif. Un gris U = V = 128 sortait à 127 (moins de bleu et moins de rouge) dès que la saturation n'était pas 1.
 
-Tests (timeout 900, pas la suite complète) : `test_neutre` (dont le nouveau cas aperçu et photo), `test_vibrance`, `test_lumiere` : tous passés.
+**Correctif** (`aa4f734`) : la saturation 8 bits passe par `pipeline.filtres_saturation_8` / `expr_chroma_8` : `(val-128)*(ci/4096)+128` (même coefficient entier qu'`eq`). Contraste et lumière restent dans `eq` avec `saturation=1` (qui ne décale pas U ni V). L'aperçu « Plus vives » continue de passer par `filtres_vibrance` (inchangé). Les photos gardent le facteur de saturation (pas la vibrance du film) : c'était déjà le cas avant.
+
+### Mesures avant / après (rampe de gris, FFmpeg 7.1.5)
+
+Écarts U, V (neutre 128) et « G − (R+B)/2 », en niveaux 8 bits. Avant = même chaîne avec l'ancien `eq` saturé.
+
+**Aperçu instantané** (`lumiere.filtres_utilisateur`, lumière +1, contraste −1) :
+
+| Crans | Avant (eq) | Après |
+|---|---|---|
+| Plus pâles −3, −2, −1 | U = V = −1,00 ; vert +3,01 | 0,00 |
+| 0 cran, Plus vives +1 à +3 | 0,00 | 0,00 |
+
+Sans lumière ni contraste : même chose (« Plus pâles » −1,00 / +3,00 → 0,00 ; « Plus vives » déjà 0,00, car vibrance seule et pas d'`eq`).
+
+**Photos** (`photo.photo_chain`, lumière +1), les 3 profils :
+
+| Profil | Crans | Avant (eq) | Après |
+|---|---|---|---|
+| Nettoyage léger | Plus pâles −3 à −1 et Plus vives +1 à +3 | U = V = −1,00 ; vert +3,00 | 0,00 |
+| Bien nettoyé, naturel | idem | U = V = −1,00 ; vert +3,00 | 0,00 |
+| Nettoyage au plus fort | idem | U = V = −1,00 ; vert +3,03 | 0,00 |
+| Les 3 profils | 0 cran (lumière +1 seulement) | 0,00 | 0,00 |
+
+Sur les photos, « Plus vives » passait aussi par `eq` (facteur 1,12 par cran) : le biais y était présent, contrairement à l'aperçu film.
+
+**Aperçu contre export** (film, rampe de gris, profils Nettoyage léger et Bien nettoyé, naturel, −3 à +3 crans) : les deux restent à 0,00 (dU = 0, dvert = 0). Un gris reste donc le même des deux côtés. Non mesuré : l'identité pixel à pixel sur une image déjà colorée (8 bits contre 10 bits ; photos : facteur de saturation contre vibrance de l'aperçu).
+
+### Tests (timeout 900 chacun, pas la suite complète ; FFmpeg 7.1.5)
+
+`test_neutre` étendu (`578b704`) : aperçu (avec et sans lumière / contraste) et photos (3 profils), 1 à 3 crans « Plus vives » et « Plus pâles ». 67 cas, tous passés.
+
+| Fichier | Résultat |
+|---|---|
+| test_neutre | 67 passés |
+| test_lumiere | 10 passés |
+| test_precision | 5 passés |
+| test_vibrance | 10 passés |
+| test_couleurs_pales | 12 passés |
+| test_pipeline | 19 passés |
+| test_photo | 9 passés |
+| test_sources::test_video_pipeline_unchanged | 1 passé |
+
+La base `origin/ccr-5856e8d6-8xt8uh` était déjà à `b2b463d` au moment de cette suite (correctif aperçu/photos déjà inclus, plus un commit hors sujet sur les tests Windows). Aucune fusion ni PR de notre part. Comparaison des nouveaux cas `test_neutre` : ils portent sur le correctif `aa4f734` (un gris reste neutre) ; non relancés en échec volontaire sur `09af216`.
+
+### Commits de cette suite
+| Commit | Contenu |
+|---|---|
+| aa4f734 | `lumiere.py`, `photo.py`, `pipeline.filtres_saturation_8` ; chaînes exactes dans test_lumiere et test_vibrance ; premiers cas aperçu/photo dans test_neutre |
+| 159de15 | Première mention dans ce rapport |
+| 578b704 | test_neutre étendu aux 3 profils photo et à tous les crans |
+| (ce complément) | Mesures complètes et table des tests |
+
+## Points encore ouverts
+1. ~~Aperçu instantané et photos~~ : corrigé (ci-dessus).
+2. **`cast_gains`** (`probe.py:565`) : inchangé. Voir plus haut. Sur une vraie cassette : **non lancé**.
+3. **FFmpeg 9.1 (gyan.dev, Windows)** : **non lancé** (mesures sous FFmpeg 7.1.5 Debian).
+4. **Vrai film ou vraie photo du père** : **non lancé**.
+5. Une cassette ou une photo déjà passée avec l'ancien code garde son défaut : il faut la restaurer de nouveau.
+6. **Photos, « Plus vives »** : l'export photo garde le facteur de saturation (1,12 par cran, maintenant autour de 128) ; l'aperçu instantané d'une photo applique `filtres_utilisateur`, donc la vibrance du film. C'était déjà ainsi depuis la n°22 A. Un gris reste neutre des deux côtés ; l'identité des couleurs vives aperçu/export photo n'a pas été mesurée. Non modifié (hors du pivot du gris).
