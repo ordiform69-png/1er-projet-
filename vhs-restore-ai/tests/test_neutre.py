@@ -99,7 +99,9 @@ def _ecart_filtres(filtres: list[str]) -> dict:
     w, h = 320, 180
     src = (f"nullsrc=s={w}x{h}:r=1:d=1,format=yuv444p,"
            f"geq=lum='16+200*X/{w - 1}':cb=128:cr=128")
+    # scale final : « Nettoyage au plus fort » agrandit la photo (iw*2).
     chaine = ",".join(x for x in filtres if not x.startswith("format=rgb") and not x.startswith("format=gray"))
+    chaine = (chaine + f",scale={w}:{h}:flags=bilinear") if chaine else f"scale={w}:{h}:flags=bilinear"
 
     def lire(pix: str) -> np.ndarray:
         p = subprocess.run(
@@ -117,19 +119,29 @@ def _ecart_filtres(filtres: list[str]) -> dict:
             "vert": float(rvb[1] - (rvb[0] + rvb[2]) / 2)}
 
 
-def test_apercu_et_photo_gardent_un_gris_neutre():
-    """eq (aperçu « Plus pâles », photo) envoyait U = V = 128 vers 127. Plus maintenant."""
+@pytest.mark.parametrize("crans", [-3, -2, -1, 1, 2, 3])
+def test_apercu_instantane_garde_un_gris_neutre(crans):
+    """eq (aperçu « Plus pâles ») envoyait U = V = 128 vers 127. Plus maintenant.
+
+    L'aperçu instantané n'applique que les crans de l'utilisateur (pas la saturation du profil).
+    « Plus vives » passait déjà par vibrance, qui ne décale pas un gris."""
+    from vhs_restore import lumiere
+    _verifie(_ecart_filtres(lumiere.filtres_utilisateur({"couleurs": crans, "lumiere": 1, "contraste": -1})),
+             ("aperçu", crans))
+    _verifie(_ecart_filtres(lumiere.filtres_utilisateur({"couleurs": crans})),
+             ("aperçu sans lumière", crans))
+
+
+@pytest.mark.parametrize("nom,cle", sorted(PROFILS.items()))
+@pytest.mark.parametrize("crans", [-3, -2, -1, 1, 2, 3])
+def test_photo_garde_un_gris_neutre(nom, cle, crans):
+    """eq (photo) envoyait U = V = 128 vers 127 dès que la saturation n'était pas 1, y compris « Plus vives »."""
     import dataclasses
 
-    from vhs_restore import lumiere, photo
-    from vhs_restore.profiles import profile_for
+    from vhs_restore import photo
 
-    for crans in (-3, -2, -1, 1, 2, 3):
-        _verifie(_ecart_filtres(lumiere.filtres_utilisateur({"couleurs": crans, "lumiere": 1, "contraste": -1})),
-                 ("aperçu", crans))
     info = MediaInfo(path=Path("p.jpg"), width=640, height=480, fps=Fraction(1),
                      dar=Fraction(4, 3), sar=Fraction(1), scan="progressive")
-    base = pipeline.Settings(profile_for("fidele", "photo"), source="photo")
-    for crans in (-2, -1, 1, 2):
-        s = dataclasses.replace(base, couleurs=crans, lumiere=1)
-        _verifie(_ecart_filtres(photo.photo_chain(info, s)), ("photo", crans))
+    s = dataclasses.replace(pipeline.Settings(profile_for(cle, "photo"), source="photo"),
+                            couleurs=crans, lumiere=1)
+    _verifie(_ecart_filtres(photo.photo_chain(info, s)), (nom, crans))
