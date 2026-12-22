@@ -3311,6 +3311,7 @@ class MainWindow(QMainWindow):
         self.barre.passages_vides = ()
         self.barre.choisir_passage(None)
         self.preview = None
+        self._controle_requis = False
         self.compare.clear()
         self.still_combo.clear()
         for k, val in info.summary().items():
@@ -3414,6 +3415,7 @@ class MainWindow(QMainWindow):
 
     def _preview_done(self, res: pipeline.PreviewResult) -> None:
         self.preview = res
+        self._controle_requis = False
         self._etiquette_apres = ("COULEURS IA (inventées)" if res.restored.name.endswith("_colorisee_ia.png")
                                  else "APRÈS")
         tache = getattr(self.worker, "cancel_event", None)
@@ -3448,10 +3450,9 @@ class MainWindow(QMainWindow):
             if annonce:
                 texte += " " + annonce
         if sans_ia:
-            texte += " Aperçu sans agrandissement IA. L’IA reste cochée pour la restauration."
-        if getattr(tache, "repli_deepfilter", False):
-            alerte = "DeepFilterNet indisponible. Le nettoyage habituel a été utilisé."
-            texte += " " + alerte
+            texte += " Aperçu sans agrandissement IA."
+        if getattr(res, "traitements", None):
+            texte += " " + res.traitements.resume()
         self.status.setText(texte)
 
     def _ecouter_extrait(self) -> None:
@@ -4314,6 +4315,11 @@ class MainWindow(QMainWindow):
         info = self.info
         try:
             reglages = self.settings()
+            vu = getattr(self.preview, "traitements", None)
+            if vu:
+                choix, outils = pipeline.conserver(reglages, self.tools, vu)
+                if pipeline.traitements(info, choix, outils).identite() == vu.identite():
+                    reglages = vu.pour_reprise(choix)
         except Exception:
             return None
         debut = float(self.trim_start.value()) if hasattr(self, "trim_start") else 0.0
@@ -4420,6 +4426,37 @@ class MainWindow(QMainWindow):
         if actuel.startswith("Vidéo analysée") or "s'était arrêtée" in actuel:
             self.status.setText(phrase)
 
+    def _valider_traitements(self, info, s):
+        vu = getattr(self.preview, "traitements", None)
+        outils = self.tools
+        if vu is None:
+            if getattr(self, "_controle_requis", False) or s.use_ai or (
+                    s.restore_audio and s.profile.deepfilter and info.has_audio and not info.audio_silent):
+                self.status.setText("Vérifiez l’avant / après avant de lancer cette restauration.")
+                return None
+            return s, outils, None
+        choix, outils = pipeline.conserver(s, outils, vu)
+        actuel = pipeline.traitements(info, choix, outils)
+        if actuel.identite() == vu.identite():
+            return choix, outils, vu
+        ancien, anciens_outils = pipeline.conserver(vu.effectif, self.tools, vu)
+        possible = pipeline.traitements(info, ancien, anciens_outils).identite() == vu.identite()
+        changements = [champ.name for champ in dataclasses.fields(s)
+                       if getattr(choix, champ.name) != getattr(vu.effectif, champ.name)]
+        raison = "Réglages modifiés : " + ", ".join(changements) if changements else "Source ou moteur modifié."
+        box = QMessageBox(QMessageBox.Warning, "Vérifier la restauration",
+                          f"Aperçu : {vu.resume()}\nExport prévu : {actuel.resume()}\n{raison}", parent=self)
+        garder = box.addButton("Conserver les traitements de l’aperçu", QMessageBox.AcceptRole)
+        garder.setEnabled(possible)
+        revoir = box.addButton("Nouvel aperçu", QMessageBox.ActionRole)
+        box.setDefaultButton(box.addButton("Annuler", QMessageBox.RejectRole))
+        box.exec()
+        if possible and box.clickedButton() is garder:
+            return dataclasses.replace(ancien, audio_copy=s.audio_copy), anciens_outils, vu
+        if box.clickedButton() is revoir:
+            self.start_preview()
+        return None
+
     def start_export(self) -> None:
         if not self.info or self._busy():
             return
@@ -4448,6 +4485,14 @@ class MainWindow(QMainWindow):
                          self._export_done, job="export")
             return
         try:
+            validation = self._valider_traitements(info, s)
+        except (OSError, ToolError) as exc:
+            self.status.setText(f"Vérifiez la source puis refaites l’aperçu. {exc}")
+            return
+        if validation is None:
+            return
+        s, outils, vu = validation
+        try:
             out = pipeline.unique_output_path(info, s, out_dir)
             gardes, start, length = pipeline.bornes_a_exporter(
                 info.duration, self.trim_start.value(), self.trim_end.value(), self._coupes)
@@ -4472,10 +4517,15 @@ class MainWindow(QMainWindow):
             if suivi is not None and suivi.info is info and not getattr(info, "scenes_vues", False):
                 suivi.attendre(p, c)
             duree = sum(b - a for a, b in gardes) if gardes else info.duration
+            c.attendu = vu
             choix = self._choix_ia(info, s, duree, c, p)
+            if vu and pipeline.traitements(info, choix, outils).identite() != vu.identite():
+                raise ToolError("Le traitement a changé depuis l’aperçu. Refaites l’aperçu avant l’export.")
+            if vu:
+                choix = vu.pour_reprise(choix)
             self._noter_reprise(info, choix)
             cible = pipeline.unique_output_path(info, choix, out_dir)
-            return pipeline.export(info, choix, cible, self.tools, cancel=c, progress=p,
+            return pipeline.export(info, choix, cible, outils, cancel=c, progress=p,
                                    start=start, duration=length, passages=gardes if len(gardes) > 1 else None)
         self._launch(restaurer, self._export_done, job="export")
 
@@ -4525,7 +4575,10 @@ class MainWindow(QMainWindow):
             side = out.with_suffix(".wav" if kind == "wav" else ".flac")
             if side.is_file():
                 extra = f"\n\nCopie du son restauré :\n{side.name}"
-        if getattr(getattr(self.worker, "cancel_event", None), "repli_deepfilter", False):
+        tache = getattr(self.worker, "cancel_event", None)
+        if getattr(tache, "attendu", None):
+            extra += "\n\n" + tache.attendu.resume()
+        elif getattr(tache, "repli_deepfilter", False):
             extra += "\n\nDeepFilterNet indisponible. Le nettoyage habituel a été utilisé."
         if getattr(self, "is_photo", False):
             colored = photo.colorized_path(out)
@@ -4793,6 +4846,10 @@ class MainWindow(QMainWindow):
         self.status.setText(texte)
 
     def _on_failed(self, msg: str) -> None:
+        if getattr(getattr(self.worker, "cancel_event", None), "attendu", None):
+            self._controle_requis = True
+            self.preview = None
+            msg += " Refaites l’aperçu avant de relancer l’export."
         garde = getattr(self, "_job", "") == "export" and self._reprise_garde()
         if garde:
             self.status.setText(ergonomie.message_arret())

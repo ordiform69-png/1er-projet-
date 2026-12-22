@@ -135,6 +135,7 @@ class Settings:
     teinte: int = 0
     crf: int = 18
     preset: str = "medium"
+    signature_son: str = ""  # sépare les parties reprises selon le moteur réellement retenu
 
 
 def _even(x: float) -> int:
@@ -378,16 +379,15 @@ def _try_deepfilter(info: MediaInfo, s: Settings, tools: Toolset, work: Path,
         # En 0.5.6, -D retire 30 ms à un WAV déjà calé (mesuré sur bips).
         run([tools.deepfilter.path, "-a", "12", "-o", str(out_dir), str(src)],
             cancel=cancel, what="DeepFilterNet")
-    except ToolError:
+    except (ToolError, OSError) as exc:
         if cancel is not None:
-            cancel.repli_deepfilter = True
-        log.warning("DeepFilterNet indisponible ou en échec : repli sur afftdn", exc_info=True)
+            cancel.repli_deepfilter = "échec du moteur"
+        log.warning("DeepFilterNet : %s", exc)
         return None
     wavs = sorted(out_dir.glob("*.wav"))
-    if not wavs:
+    if not wavs or wavs[0].stat().st_size <= 44:
         if cancel is not None:
-            cancel.repli_deepfilter = True
-        log.warning("DeepFilterNet n'a rien écrit dans %s", out_dir)
+            cancel.repli_deepfilter = "sortie vide"
         return None
     log.info("Son traité par DeepFilterNet : %s", wavs[0])
     return wavs[0]
@@ -1368,6 +1368,11 @@ def _export(info: MediaInfo, s: Settings, out_path: Path, tools: Toolset, *,
             and not retime(info, s) and info.has_audio and not info.audio_silent
             and abs(s.audio_drift_ms_per_min) >= 1):
         chauffe_son = max(chauffe_son, reprise.CHAUFFE)
+    # La coupe est exprimée en secondes source. Le changement de cadence
+    # modifie la durée de sortie, jamais le nombre de photogrammes lus.
+    ratio = time_ratio(info, s)
+    if ratio != 1 and duration and info.has_audio and not info.audio_silent:
+        chauffe_son = reprise.CHAUFFE
     chauffe_reelle = min(float(chauffe or 0.0), debut) if duration and debut > 0 else 0.0
     origine_entree = debut - chauffe_reelle
     fps_sortie = output_fps(info, s)
@@ -1391,9 +1396,9 @@ def _export(info: MediaInfo, s: Settings, out_path: Path, tools: Toolset, *,
             fin = debut + float(duration)
             n_images = max(1, int(round(fin * fps_sortie) - round(debut * fps_sortie)))
         else:
-            n_images = max(1, round(float(duration) * float(fps_sortie)))
+            n_images = max(1, round(float(duration) * ratio * float(fps_sortie)))
     duree_audio_sortie = (n_images / float(fps_sortie)) if n_images and (_partie or chauffe_reelle) else (
-        float(duration) if duration else 0.0)
+        float(duration) * ratio if duration else 0.0)
     work: Path | None = None
     df_owned = False
     try:
@@ -1407,7 +1412,9 @@ def _export(info: MediaInfo, s: Settings, out_path: Path, tools: Toolset, *,
         extrait_son = morceau or bool(chauffe_son)
         avant_son = min(chauffe_son, debut)
         if extrait_son and info.has_audio:
-            vitesse = _tempo_factor(info, s, drift=True)
+            # Le saut se fait sur l’horloge de la cassette. atempo
+            # ne transforme que les durées après lecture.
+            vitesse = _tempo_factor(info, s, drift=True) * ratio
             # La chauffe se compte en temps source, puis la vitesse de dérive.
             depart_son = origine_entree if chauffe_reelle else float(start or 0)
             # Même marge que l'image : le son de la chauffe ne doit pas être amputé.
@@ -1426,6 +1433,9 @@ def _export(info: MediaInfo, s: Settings, out_path: Path, tools: Toolset, *,
                 vide = True
                 son_debut, son_duree = 0, 0.1
         df_wav = _try_deepfilter(info, s, tools, work, son_debut, son_duree, cancel) if work and not vide else None
+        attendu = getattr(cancel, "attendu", None)
+        if attendu and not vide and (df_wav is not None) != (attendu.son == "DeepFilterNet"):
+            raise ToolError("DeepFilterNet a changé ou échoué. Export interrompu. Refaites l’aperçu.")
         present = frozenset(tools.audio_filters)
         entree_son = []
         if df_wav is not None:
@@ -1446,7 +1456,7 @@ def _export(info: MediaInfo, s: Settings, out_path: Path, tools: Toolset, *,
             if (avant_son or images_chauffe) and not vide:
                 # Le filtre sonore peut commencer un peu avant zéro. On recale,
                 # puis on retire exactement les mêmes secondes que les images.
-                secondes = avant_son if chauffe_son else images_chauffe / float(fps_sortie)
+                secondes = avant_son * ratio if chauffe_son else images_chauffe / float(fps_sortie)
                 chaine_son += ["asetpts=PTS-STARTPTS", f"atrim=start={secondes:.9f}",
                                "asetpts=PTS-STARTPTS"]
             # apad seul ajoute du silence sans fin et -frames:v ne coupe que l'image :
@@ -1886,9 +1896,15 @@ def essayer_ia(info, s, tools, duree, demander, cancel, progress, *, apercu=Fals
     if cancel is not None:
         cancel.repli_deepfilter = bool(s.restore_audio and s.profile.deepfilter
                                        and info.has_audio and not info.audio_silent
-                                       and tools.deepfilter.path and not tools.deepfilter.ok)
+                                       and not tools.deepfilter.ok)
+        cancel.demande = dataclasses.replace(s)
     if not s.use_ai:
         return s
+    if apercu and info.container != "image" and not _identite_outil(tools.realesrgan):
+        if cancel is not None:
+            cancel.apercu_sans_ia = True
+            cancel.motif_image = "Real-ESRGAN indisponible"
+        return dataclasses.replace(s, use_ai=False, resolution="1080" if s.resolution == "2160" else s.resolution)
     from .tools import ff_input
     photo = info.container == "image"
     images = 1 if photo else max(1, math.ceil(duree * time_ratio(info, s) * output_fps(info, s)))
@@ -2211,6 +2227,73 @@ def restore_folder(folder: Path, tools: Toolset, settings_for: Callable[[MediaIn
 
 
 # ---------------------------------------------------------------- aperçu
+@dataclass(frozen=True)
+class Traitements:
+    source: str
+    demande: Settings
+    effectif: Settings
+    image: str
+    son: str
+    taille: tuple[int, int]
+    cadence: Fraction
+    motif_image: str
+    motif_son: str
+    filtres: tuple[str, ...]
+    moteurs: tuple
+
+    def resume(self):
+        image = self.image + (f" ({self.motif_image})" if self.motif_image else "")
+        son = self.son + (f" (DeepFilterNet indisponible. {self.motif_son})" if self.motif_son else "")
+        s = self.effectif
+        return (f"{image} {self.taille[0]}×{self.taille[1]} à {float(self.cadence):g} i/s. "
+                f"Son : {son}, {s.audio_offset_ms:g} ms, {s.audio_drift_ms_per_min:g} ms/min.")
+
+    def pour_reprise(self, s):
+        return dataclasses.replace(s, signature_son=repr((self.son, self.filtres, self.moteurs)))
+
+    def identite(self):
+        return (self.source, dataclasses.replace(self.effectif, preset="", audio_copy=""),
+                self.image, self.son, self.taille, self.cadence, self.filtres, self.moteurs)
+
+
+def _identite_outil(outil):
+    if not outil.ok:
+        return None
+    try:
+        stat = Path(outil.path).stat()
+    except OSError:
+        return None
+    return (outil.path, outil.version, stat.st_size, stat.st_mtime_ns)
+
+
+def traitements(info, s, tools, *, demande=None, motif_image="", motif_son=""):
+    """Même sélection de filtres que l'encodeur, après résolution des replis."""
+    demande = demande or s
+    actif = info.has_audio and not info.audio_silent and s.restore_audio and s.profile.deepfilter
+    df = _identite_outil(tools.deepfilter) if actif and not motif_son else None
+    if actif and not df and not motif_son:
+        motif_son = tools.deepfilter.problem or "binaire absent"
+    ia = _identite_outil(tools.realesrgan) if s.use_ai else None
+    filtres = tuple(audio_filters(info, s, skip_afftdn=bool(df),
+                                 present=frozenset(tools.audio_filters), rnnoise=tools.rnnoise_model))
+    son = ("sans piste" if not info.has_audio else "piste muette" if info.audio_silent else
+           "DeepFilterNet" if df else "RNNoise" if any(x.startswith("arnndn=") for x in filtres)
+           else "afftdn" if any(x.startswith("afftdn=") for x in filtres) else "sans débruitage")
+    image = ("Real-ESRGAN" if ia else "IA indisponible") if s.use_ai else "FFmpeg"
+    return Traitements(repr(reprise._sources(info)), dataclasses.replace(demande), dataclasses.replace(s),
+                       image, son, target_size(info, s)[:2], output_fps(info, s),
+                       motif_image, motif_son, filtres, (ia, df))
+
+
+def conserver(s, tools, vu):
+    """Résoudre le choix de l'aperçu sans modifier les cases ni relancer un moteur refusé."""
+    if vu.motif_image and s.use_ai and s.resolution == vu.demande.resolution:
+        s = dataclasses.replace(s, use_ai=False, resolution=vu.effectif.resolution)
+    if vu.motif_son and s.profile == vu.demande.profile:
+        tools = dataclasses.replace(tools, deepfilter=dataclasses.replace(tools.deepfilter, path=None))
+    return s, tools
+
+
 @dataclass
 class PreviewResult:
     start: float
@@ -2219,7 +2302,8 @@ class PreviewResult:
     compare: Path
     stills: list[Path]
     original: Path | None = None
-    restauration_s: float = 0.0      # secondes de la seule restauration de l'extrait
+    restauration_s: float = 0.0
+    traitements: Traitements | None = None
 
 
 @lecture_dvd
@@ -2235,6 +2319,8 @@ def make_preview(info: MediaInfo, s: Settings, tools: Toolset, workdir: Path, st
     for old in workdir.glob("*"):
         if old.is_file():
             effacer(old)          # encore ouvert dans le lecteur (« Écouter ») : il reste, sans gêner
+    cancel = cancel or threading.Event()
+    source_avant = reprise._sources(info)
     sp = dataclasses.replace(s, preset="veryfast")
     chauffe_son = 0.0
     # Filtres du son qui dépendent de ce qui précède et suit : DeepFilterNet, et le gain dynamique
@@ -2246,7 +2332,7 @@ def make_preview(info: MediaInfo, s: Settings, tools: Toolset, workdir: Path, st
     if (besoin_contexte and info.has_audio and not info.audio_silent
             and not (s.dust or _tape_job(s) or retime(info, s))):
         chauffe_son = reprise.CHAUFFE
-    if not chauffe_son and start and abs(s.audio_drift_ms_per_min) >= 1:
+    if not chauffe_son and start and not retime(info, s) and abs(s.audio_drift_ms_per_min) >= 1:
         # La dérive court depuis le début du FILM, pas de l'extrait : correction au temps t =
         # décalage − dérive × t / 60. L'extrait part donc avec la correction déjà accumulée.
         # Sans cela, l'aperçu de la fin du film n'entendait pas l'export (mesuré : voix avancée
@@ -2311,4 +2397,10 @@ def make_preview(info: MediaInfo, s: Settings, tools: Toolset, workdir: Path, st
         stills.append(still)
     if progress:
         progress(1.0, "Aperçu prêt")
-    return PreviewResult(start, duration, restored, compare, stills, reference, restauration_s)
+    if source_avant != reprise._sources(info):
+        raise ToolError("Le fichier source a changé. Ouvrez-le à nouveau pour vérifier l’aperçu.")
+    motif = getattr(cancel, "repli_deepfilter", "")
+    bilan = traitements(info, s, tools, demande=getattr(cancel, "demande", s),
+                         motif_image=getattr(cancel, "motif_image", "IA déclinée" if getattr(cancel, "apercu_sans_ia", False) else ""),
+                         motif_son=motif if isinstance(motif, str) else "")
+    return PreviewResult(start, duration, restored, compare, stills, reference, restauration_s, bilan)

@@ -56,17 +56,17 @@ def test_repli_visible_dans_apercu_et_bilan(etat, tools, samples, tmp_path, monk
         win.out_edit.setText(str(tmp_path))
         win.start_preview()
         wait(app, win)
-        message = "DeepFilterNet indisponible. Le nettoyage habituel a été utilisé."
+        message = "DeepFilterNet indisponible."
         assert win.preview is not None
         statut = win.status.text().replace("\u00a0", " ")
-        assert (message in statut) == (etat != "absent")
+        assert message in statut and "afftdn" in statut
         assert statut.startswith("Aperçu prêt (extrait de ")
         assert "Comparez avec les boutons « Avant » et « Après »." in statut
         assert "Durée estimée" in statut
         win.start_export()
         wait(app, win)
         assert win._fini_fichier.is_file()
-        assert (message in win.s_fini_texte.text()) == (etat != "absent")
+        assert message in win.s_fini_texte.text() and "afftdn" in win.s_fini_texte.text()
     finally:
         win.close()
 
