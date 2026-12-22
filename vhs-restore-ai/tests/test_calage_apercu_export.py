@@ -87,3 +87,25 @@ def test_derive_l_apercu_du_milieu_entend_le_film(reperes, tools, tmp_path):
         # atempo (la dérive) avance le son d'environ 15 ms : moins d'une demi-image, mesuré
         # pareil dans l'aperçu et dans le film. Au-delà de 25 ms, quelque chose a changé.
         assert abs(film - attendu) <= 25, (t, film, attendu)
+
+
+@pytest.mark.parametrize('derive', [-400.0, 400.0])
+def test_export_apres_coupe_debut_garde_derive_absolue(reperes, tools, tmp_path, derive):
+    """L'export normal d'un passage gardé doit entendre le calage validé à cet instant."""
+    info = analyze(reperes, tools)
+    s = pipeline.Settings(PROFILES["equilibre"], audio_offset_ms=-40.0,
+                          audio_drift_ms_per_min=derive)
+    # Même plage que celle choisie via la timeline.
+    gardes, start, duration = pipeline.bornes_a_exporter(info.duration, 40.0, 46.0, [])
+    assert len(gardes) == 1
+    preview = pipeline.make_preview(info, s, tools, tmp_path / "apercu_coupe",
+                                    start=start, duration=duration)
+    out = pipeline.export(info, s, tmp_path / "export_coupe.mp4", tools,
+                          start=start, duration=duration)
+    ap = _ecarts(preview.restored, decalage=start)
+    ex = _ecarts(out, decalage=start)
+    common = sorted(ap.keys() & ex.keys())
+    assert len(common) >= 2, (ap, ex)
+    mesures = [(t, round(ap[t], 1), round(ex[t], 1)) for t in common]
+    print("Aperçu / export coupé (ms):", mesures)
+    assert max(abs(ap[t] - ex[t]) for t in common) <= 10, mesures

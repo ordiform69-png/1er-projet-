@@ -1360,6 +1360,14 @@ def _export(info: MediaInfo, s: Settings, out_path: Path, tools: Toolset, *,
     # les filtres voient ces images, puis on les retire. Le nombre d'images gardées
     # est celui de la partie, pas celui de la chauffe.
     debut = float(start or 0.0)
+    # Une coupe au début ne remet pas la dérive du film à zéro. Comme dans
+    # l'aperçu, lire le son à sa position corrigée dans la source, avec
+    # contexte de part et d'autre. Les parties et la pellicule ont leur
+    # propre logique de calage.
+    if (debut > 0 and duration and not morceau and not _partie
+            and not retime(info, s) and info.has_audio and not info.audio_silent
+            and abs(s.audio_drift_ms_per_min) >= 1):
+        chauffe_son = max(chauffe_son, reprise.CHAUFFE)
     chauffe_reelle = min(float(chauffe or 0.0), debut) if duration and debut > 0 else 0.0
     origine_entree = debut - chauffe_reelle
     fps_sortie = output_fps(info, s)
