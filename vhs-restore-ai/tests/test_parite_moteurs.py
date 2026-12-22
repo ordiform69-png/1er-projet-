@@ -115,3 +115,45 @@ def test_echec_pendant_export(cas, tmp_path, monkeypatch):
     with pytest.raises(ToolError, match="DeepFilterNet"):
         p.export(info, s, cible, tools, cancel=c)
     assert not cible.exists()
+
+
+@pytest.mark.parametrize("voie", ["ia", "film", "poussieres", "bande"])
+def test_coupe_interne_incompatible(cas, tmp_path, voie):
+    info, s, tools = cas
+    s = replace(s, use_ai=voie == "ia", dust=voie == "poussieres", tape_noise=voie == "bande",
+                source="film" if voie == "film" else "video", playback_fps=Fraction(24))
+    with pytest.raises(ToolError, match="milieu"):
+        p.export(info, s, tmp_path / "sortie.mp4", tools, passages=[(0, 3), (6, 10)])
+    assert not list(tmp_path.glob("*.mp4"))
+
+
+def test_reprise_isole_les_moteurs(cas):
+    from vhs_restore import reprise
+    info, s, tools = cas
+    a = p.traitements(info, s, tools)
+    b = p.traitements(info, s, tools, motif_son="échec")
+    assert reprise.calculer_cle(info, a.pour_reprise(s), [(0, 10)]) != reprise.calculer_cle(
+        info, b.pour_reprise(s), [(0, 10)])
+
+
+def test_absence_ia_et_retour(cas):
+    info, s, tools = cas
+    demande = replace(s, use_ai=True, resolution="2160")
+    c = threading.Event()
+    absent = replace(tools, realesrgan=Tool("Real-ESRGAN"))
+    choix = p.essayer_ia(info, demande, absent, 10, None, c, None, apercu=True)
+    vu = p.traitements(info, choix, absent, demande=c.demande, motif_image=c.motif_image)
+    assert vu.image == "FFmpeg" and vu.taille[1] == 1080 and vu.demande.use_ai
+    assert not p.conserver(demande, tools, vu)[0].use_ai
+    assert p.traitements(info, demande, tools).identite() != p.traitements(info, demande, absent).identite()
+
+
+def test_controle_final(cas):
+    info, s, tools = cas
+    c = threading.Event()
+    vu = p.traitements(info, s, tools)
+    c.controle_export = (info, s, tools, vu)
+    p._verifier_avant_livraison(c)
+    tools.deepfilter = Tool("DeepFilterNet")
+    with pytest.raises(ToolError, match="moteur"):
+        p._verifier_avant_livraison(c)

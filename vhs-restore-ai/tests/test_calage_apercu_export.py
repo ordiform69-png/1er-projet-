@@ -109,3 +109,22 @@ def test_export_apres_coupe_debut_garde_derive_absolue(reperes, tools, tmp_path,
     mesures = [(t, round(ap[t], 1), round(ex[t], 1)) for t in common]
     print("Aperçu / export coupé (ms):", mesures)
     assert max(abs(ap[t] - ex[t]) for t in common) <= 10, mesures
+
+
+@pytest.mark.parametrize("cadence", [24, 30])
+def test_coupe_pellicule_conserve_les_images(reperes, tools, tmp_path, cadence):
+    from fractions import Fraction
+    info = analyze(reperes, tools)
+    s = pipeline.Settings(PROFILES["fidele"], source="film", playback_fps=Fraction(cadence),
+                          audio_offset_ms=-40, audio_drift_ms_per_min=190)
+    _, start, duration = pipeline.bornes_a_exporter(info.duration, 40, 48, [])
+    out = pipeline.export(info, s, tmp_path / "film.mp4", tools, start=start, duration=duration)
+    ap = pipeline.make_preview(info, s, tools, tmp_path / "ap", start, duration)
+    for fichier in (out, ap.restored):
+        n = subprocess.check_output([tools.ffprobe.path, "-v", "error", "-count_frames",
+                                     "-select_streams", "v:0", "-show_entries", "stream=nb_read_frames",
+                                     "-of", "csv=p=0", str(fichier)])
+        assert int(n) == 200
+    a, b = _ecarts(ap.restored), _ecarts(out)
+    assert len(a) == 4 and a.keys() == b.keys()
+    assert max(abs(a[t] - b[t]) for t in a) <= 10

@@ -449,7 +449,7 @@ def _base_filters(info: MediaInfo, s: Settings) -> list[str]:
             f.append(f"bwdif=mode=send_frame:parity={scan}:deint=interlaced")
     r = retime(info, s)
     if r:
-        f.append(f"setpts=N*{r.denominator}/{r.numerator}/TB")
+        f.append(f"settb=expr={r.denominator}/{r.numerator},setpts=N")
     return f
 
 
@@ -1286,6 +1286,24 @@ def _tenter_reprise(info: MediaInfo, s: Settings, out_path: Path, tools: Toolset
     return _export_parties(info, s, out_path, tools, cancel, progress, gardes)
 
 
+def verifier_coupes(info, s, passages):
+    if passages and len(passages) >= 2:
+        if s.use_ai or s.dust or _tape_job(s) or retime(info, s):
+            raise ToolError(
+                "Enlever un passage au milieu ne va pas avec cette option. "
+                "Décochez l'amélioration IA, les poussières, la réparation de bande ou la cadence "
+                "de tournage (re-cadencement de la pellicule), ou bien n'enlevez que le début et la fin.")
+
+
+def _verifier_avant_livraison(cancel):
+    """Dernier contrôle, avant que le fichier temporaire prenne son nom définitif."""
+    controle = getattr(cancel, "controle_export", None)
+    if controle:
+        info, s, outils, vu = controle
+        if traitements(info, s, outils).identite() != vu.identite():
+            raise ToolError("La source ou un moteur a changé en cours d’export. Refaites l’aperçu.")
+
+
 @lecture_dvd
 def export(info: MediaInfo, s: Settings, out_path: Path, tools: Toolset, *,
            cancel: threading.Event | None = None, progress: Progress | None = None,
@@ -1321,11 +1339,7 @@ def _export(info: MediaInfo, s: Settings, out_path: Path, tools: Toolset, *,
     tools.require_ffmpeg()
     verifier_chemin(Path(info.path), origine=True)
     if passages is not None and len(passages) >= 2:
-        if s.use_ai or s.dust or _tape_job(s) or retime(info, s):
-            raise ToolError(
-                "Enlever un passage au milieu ne va pas avec cette option. "
-                "Décochez l'amélioration IA, les poussières, la réparation de bande ou la cadence "
-                "de tournage (re-cadencement de la pellicule), ou bien n'enlevez que le début et la fin.")
+        verifier_coupes(info, s, passages)
         # taille estimée de ce qui est gardé, pas du film entier
         check_fat32(info, s, Path(out_path).parent, None, sum(max(0.0, b - a) for a, b in passages))
         if not _partie and not morceau:
@@ -1505,6 +1519,7 @@ def _export(info: MediaInfo, s: Settings, out_path: Path, tools: Toolset, *,
                    *sons, *limite, "-f", "mp4", str(part)])
             run(cmd, cancel=cancel, what="FFmpeg (restauration)", feeder=vs, cwd=work,
                 on_line=_FFProgress(total, progress, lo, 1, "Restauration…"))
+        _verifier_avant_livraison(cancel)
         finaliser(part, out_path)
         with copie_annexe(out_path, "La copie du son"):
             _write_audio_copy(out_path, info, s, tools, cancel, progress)
@@ -1650,6 +1665,7 @@ def _export_morceaux(info: MediaInfo, s: Settings, out_path: Path, tools: Toolse
         # tard, compté en échantillons comme un lecteur le joue. Comme pour les parties : image
         # copiée, son de chaque morceau coupé à la durée de son image, un seul AAC.
         _assembler_parties(tools, fichiers, part, cancel)
+        _verifier_avant_livraison(cancel)
         finaliser(part, out_path)           # lecteur vidéo qui garde le fichier : réessai, rien de perdu
         with copie_annexe(out_path, "La copie du son"):
             _write_audio_copy(out_path, info, s, tools, cancel, progress)
@@ -1732,6 +1748,7 @@ def _export_parties(info: MediaInfo, s: Settings, out_path: Path, tools: Toolset
         if progress:
             progress(0.98, "Assemblage des parties…")
         _assembler_parties(tools, fichiers, part, cancel)
+        _verifier_avant_livraison(cancel)
         finaliser(part, out_path)
         reprise.supprimer(dossier)
         with copie_annexe(out_path, "La copie du son"):
@@ -2360,7 +2377,7 @@ def make_preview(info: MediaInfo, s: Settings, tools: Toolset, workdir: Path, st
     ref_vf = [f"crop={info.width // 2 * 2}:{info.height // 2 * 2}:0:0"]
     r = retime(info, s)
     if r:
-        ref_vf.append(f"setpts=N*{r.denominator}/{r.numerator}/TB")
+        ref_vf.append(f"settb=expr={r.denominator}/{r.numerator},setpts=N")
     # Les deux moitiés en couleurs de définition standard (BT.601), dites dans le fichier.
     # Le film restauré en Full HD est codé en BT.709 : collé tel quel à côté de l'original,
     # sa moitié tirait au vert et ses rouges étaient ternes (constaté en « Nettoyage au plus

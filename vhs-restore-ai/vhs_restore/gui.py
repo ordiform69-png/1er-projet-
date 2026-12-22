@@ -4443,7 +4443,8 @@ class MainWindow(QMainWindow):
         possible = pipeline.traitements(info, ancien, anciens_outils).identite() == vu.identite()
         changements = [champ.name for champ in dataclasses.fields(s)
                        if getattr(choix, champ.name) != getattr(vu.effectif, champ.name)]
-        raison = "Réglages modifiés : " + ", ".join(changements) if changements else "Source ou moteur modifié."
+        raison = ("Les réglages du film ont changé depuis l’aperçu." if changements else
+                  "Le fichier source ou le moteur utilisé a changé depuis l’aperçu.")
         box = QMessageBox(QMessageBox.Warning, "Vérifier la restauration",
                           f"Aperçu : {vu.resume()}\nExport prévu : {actuel.resume()}\n{raison}", parent=self)
         garder = box.addButton("Conserver les traitements de l’aperçu", QMessageBox.AcceptRole)
@@ -4496,6 +4497,7 @@ class MainWindow(QMainWindow):
             out = pipeline.unique_output_path(info, s, out_dir)
             gardes, start, length = pipeline.bornes_a_exporter(
                 info.duration, self.trim_start.value(), self.trim_end.value(), self._coupes)
+            pipeline.verifier_coupes(info, s, gardes)
         except ToolError as exc:
             self.status.setText(ergonomie.expliquer(str(exc))[0])
             ergonomie.montrer_erreur(self, str(exc))
@@ -4518,10 +4520,12 @@ class MainWindow(QMainWindow):
                 suivi.attendre(p, c)
             duree = sum(b - a for a, b in gardes) if gardes else info.duration
             c.attendu = vu
-            choix = self._choix_ia(info, s, duree, c, p)
+            # La décision IA prise pour l’aperçu est déjà connue.
+            choix = s if vu else self._choix_ia(info, s, duree, c, p)
             if vu and pipeline.traitements(info, choix, outils).identite() != vu.identite():
                 raise ToolError("Le traitement a changé depuis l’aperçu. Refaites l’aperçu avant l’export.")
             if vu:
+                c.controle_export = (info, choix, outils, vu)
                 choix = vu.pour_reprise(choix)
             self._noter_reprise(info, choix)
             cible = pipeline.unique_output_path(info, choix, out_dir)
